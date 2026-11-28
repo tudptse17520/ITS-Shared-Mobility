@@ -2,9 +2,14 @@ package vn.edu.ut.its.repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -18,7 +23,7 @@ import vn.edu.ut.its.entity.Payment;
  * sum aggregations and dynamic filtering.
  */
 @Repository
-public interface PaymentCustomRepository extends JpaRepository<Payment, Long> {
+public interface PaymentCustomRepository extends JpaRepository<Payment, Long>, JpaSpecificationExecutor<Payment> {
 
     /**
      * Sum successful fare payments for a ride.
@@ -48,12 +53,22 @@ public interface PaymentCustomRepository extends JpaRepository<Payment, Long> {
      * @return list of matching Payment entities ordered by payment_time
      * descending
      */
-    @Query("SELECT p FROM Payment p WHERE "
-            + "(:paymentMethod IS NULL OR p.paymentMethod = :paymentMethod) AND "
-            + "(:status IS NULL OR p.status = :status) AND "
-            + "(:fromDateTime IS NULL OR p.paymentTime >= :fromDateTime) "
-            + "ORDER BY p.paymentTime DESC")
-    List<Payment> findByFilters(@Param("paymentMethod") PaymentMethod paymentMethod,
-            @Param("status") PaymentStatus status,
-            @Param("fromDateTime") LocalDateTime fromDateTime);
+    default List<Payment> findByFilters(PaymentMethod paymentMethod,
+            PaymentStatus status,
+            LocalDateTime fromDateTime) {
+        Specification<Payment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (paymentMethod != null) {
+                predicates.add(cb.equal(root.get("paymentMethod"), paymentMethod));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (fromDateTime != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("paymentTime"), fromDateTime));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return findAll(spec, Sort.by(Sort.Direction.DESC, "paymentTime"));
+    }
 }

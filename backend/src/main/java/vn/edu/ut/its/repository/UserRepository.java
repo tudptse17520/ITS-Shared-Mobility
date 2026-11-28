@@ -1,20 +1,25 @@
 package vn.edu.ut.its.repository;
 
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.stereotype.Repository;
 import vn.edu.ut.its.constant.Role;
+import vn.edu.ut.its.constant.UserStatus;
 import vn.edu.ut.its.entity.User;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
  * Repository interface for User entity.
  */
 @Repository
-public interface UserRepository extends JpaRepository<User, Long> {
+public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificationExecutor<User> {
 
     /**
      * Find a user by their username.
@@ -59,10 +64,27 @@ public interface UserRepository extends JpaRepository<User, Long> {
      * @param role    optional role filter
      * @return list of users matching the criteria
      */
-    @Query("SELECT u FROM User u WHERE " +
-            "(:keyword IS NULL OR :keyword = '' OR LOWER(u.username) LIKE LOWER(CONCAT('%', :keyword, '%')) OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :keyword, '%')) OR u.phoneNumber LIKE CONCAT('%', :keyword, '%')) " +
-            "AND (:role IS NULL OR u.role = :role) " +
-            "AND (:status IS NULL OR u.status = :status) " +
-            "ORDER BY u.id DESC")
-    List<User> searchUsers(@Param("keyword") String keyword, @Param("role") Role role, @Param("status") vn.edu.ut.its.constant.UserStatus status);
+    default List<User> searchUsers(String keyword, Role role, UserStatus status) {
+        Specification<User> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (keyword != null && !keyword.isBlank()) {
+                String trimmed = keyword.trim();
+                String lowerPattern = "%" + trimmed.toLowerCase(Locale.ROOT) + "%";
+                String rawPattern = "%" + trimmed + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("username")), lowerPattern),
+                        cb.like(cb.lower(root.get("fullName")), lowerPattern),
+                        cb.like(root.get("phoneNumber"), rawPattern)
+                ));
+            }
+            if (role != null) {
+                predicates.add(cb.equal(root.get("role"), role));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return findAll(spec, Sort.by(Sort.Direction.DESC, "id"));
+    }
 }
