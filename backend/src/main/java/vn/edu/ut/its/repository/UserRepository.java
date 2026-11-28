@@ -21,6 +21,8 @@ import java.util.Optional;
 @Repository
 public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificationExecutor<User> {
 
+    boolean existsByRole(Role role);
+
     /**
      * Find a user by their username.
      * Useful for authentication logic.

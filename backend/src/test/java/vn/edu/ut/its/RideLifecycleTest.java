@@ -3,6 +3,8 @@ package vn.edu.ut.its;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import vn.edu.ut.its.constant.FeeType;
 import vn.edu.ut.its.constant.PaymentMethod;
 import vn.edu.ut.its.constant.PaymentStatus;
@@ -22,6 +24,8 @@ import java.time.LocalDate;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(properties = "its.demo.seed=true")
+@ActiveProfiles("test")
+@DirtiesContext
 class RideLifecycleTest {
 
     @Autowired

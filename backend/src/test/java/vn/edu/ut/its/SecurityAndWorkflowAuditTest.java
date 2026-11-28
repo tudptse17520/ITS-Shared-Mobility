@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -51,6 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "vnpay.hash-secret=ITS_AUDIT_TEST_SECRET_KEY_2026"
 })
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
+@DirtiesContext
 class SecurityAndWorkflowAuditTest {
 
     private static final String TEST_SECRET = "ITS_AUDIT_TEST_SECRET_KEY_2026";

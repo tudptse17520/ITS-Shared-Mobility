@@ -3,6 +3,8 @@ package vn.edu.ut.its;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.dao.PessimisticLockingFailureException;
 import vn.edu.ut.its.dto.mobility.ReserveVehicleRequestDTO;
 import vn.edu.ut.its.entity.User;
@@ -24,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @SpringBootTest(properties = "its.demo.seed=true")
+@ActiveProfiles("test")
+@DirtiesContext
 class ConcurrencyReservationTest {
 
     @Autowired
