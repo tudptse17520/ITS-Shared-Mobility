@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: its-shared-mobility-api
+    runtime: docker
+    rootDir: backend
+    plan: free
+    healthCheckPath: /v3/api-docs
+    envVars:
+      - key: DB_DRIVER
+        value: "org.postgresql.Driver"
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX_SIZE
+        value: "5"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: DB_CONNECTION_TIMEOUT
+        value: "60000"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRATION
+        value: "86400000"
+      - key: APP_SECURITY_REQUIRE_AUTH
+        value: "true"
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: "https://its-shared-mobility.web.app"
+      - key: ITS_DEMO_SEED
+        value: "false"
+      - key: VNPAY_TMN_CODE
+        value: "2XKCYOIK"
+      - key: VNPAY_HASH_SECRET
+        sync: false
+      - key: VNPAY_RETURN_URL
+        sync: false
+      - key: VIETMAP_API_KEY
+        sync: false

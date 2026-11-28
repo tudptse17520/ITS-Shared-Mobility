@@ -1,0 +1,27 @@
+# Version control & CI
+.git/
+.github/
+
+# IDE files
+.vscode/
+.idea/
+*.iml
+
+# Documentation & scripts
+*.md
+docs/
+scripts/
+
+# Docker files
+Dockerfile*
+.dockerignore
+
+# Secrets & local configs
+.env
+.env.*
+application-local.*
+
+# Build outputs & logs
+target/
+logs/
+*.log
