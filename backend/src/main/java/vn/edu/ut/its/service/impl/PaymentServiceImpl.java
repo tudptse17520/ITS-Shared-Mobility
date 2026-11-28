@@ -412,40 +412,32 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     @Override
-    public ResponseEntity<String> processVnpayReturn(HttpServletRequest request) {
-        ResponseEntity<String> ipnResult = processVnpayIpn(request);
-        String ipnBody = ipnResult.getBody() != null ? ipnResult.getBody() : "";
-        String responseCode = request.getParameter("vnp_ResponseCode");
-        String txnRef = request.getParameter("vnp_TxnRef");
-        boolean ipnConfirmed = ipnBody.contains("\"RspCode\":\"00\"") || ipnBody.contains("\"RspCode\":\"02\"");
-        boolean success = "00".equals(responseCode) && ipnConfirmed;
-        String title = success ? "Thanh toán VNPay thành công!" : "Thanh toán VNPay chưa hoàn tất";
-        String color = success ? "#16a34a" : "#dc2626";
+    public ResponseEntity<String> processVnpayReturn() {
         String html = """
                 <!DOCTYPE html>
                 <html lang="vi">
                 <head>
                   <meta charset="UTF-8" />
                   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-                  <title>%s</title>
+                  <title>Trạng thái thanh toán VNPay</title>
                   <style>
                     body { font-family: system-ui, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; background: #f8fafc; }
                     .card { background: #fff; padding: 28px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); text-align: center; max-width: 360px; }
-                    h2 { color: %s; margin-bottom: 8px; }
+                    h2 { color: #1e293b; margin-bottom: 8px; }
                     p { color: #475569; font-size: 14px; }
                   </style>
                 </head>
                 <body>
                   <div class="card">
-                    <h2>%s</h2>
-                    <p>Mã giao dịch: <strong>#%s</strong></p>
-                    <p>Bạn có thể quay lại ứng dụng ITS Shared Mobility để tiếp tục.</p>
+                    <h2>Kiểm tra thanh toán VNPay</h2>
+                    <p>Quay lại ứng dụng ITS Shared Mobility để xem trạng thái giao dịch đã được xác nhận.</p>
                   </div>
                 </body>
                 </html>
-                """.formatted(title, color, title, txnRef != null ? txnRef : "N/A");
+                """;
         return ResponseEntity.ok()
                 .header("Content-Type", "text/html; charset=UTF-8")
+                .header("Cache-Control", "no-store")
                 .body(html);
     }
 

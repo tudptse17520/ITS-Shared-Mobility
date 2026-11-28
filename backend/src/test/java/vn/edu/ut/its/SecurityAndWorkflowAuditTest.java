@@ -392,6 +392,15 @@ class SecurityAndWorkflowAuditTest {
         validParams.put("vnp_Amount", vnpAmount);
         validParams.put("vnp_ResponseCode", "00");
         String validHash = VnpayUtil.hashAllFields(new HashMap<>(validParams), TEST_SECRET);
+        mockMvc.perform(get("/api/v1/payments/vnpay-return")
+                        .param("vnp_TxnRef", validParams.get("vnp_TxnRef"))
+                        .param("vnp_Amount", validParams.get("vnp_Amount"))
+                        .param("vnp_ResponseCode", "00")
+                        .param("vnp_SecureHash", validHash))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        assertEquals(PaymentStatus.PENDING, paymentRepository.findById(second.getId()).orElseThrow().getStatus());
+
         mockMvc.perform(get("/api/v1/payments/vnpay-ipn")
                         .param("vnp_TxnRef", validParams.get("vnp_TxnRef"))
                         .param("vnp_Amount", validParams.get("vnp_Amount"))
