@@ -1,19 +1,17 @@
 package vn.edu.ut.its.service.impl;
 
 import java.math.BigDecimal;
-import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
-import java.util.Calendar;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TimeZone;
 import java.util.stream.Collectors;
 
 import org.springframework.http.ResponseEntity;
@@ -47,6 +45,7 @@ import vn.edu.ut.its.repository.RideSessionRepository;
 import vn.edu.ut.its.repository.PaymentCustomRepository;
 import vn.edu.ut.its.repository.PaymentRepository;
 import vn.edu.ut.its.repository.UserRepository;
+import vn.edu.ut.its.repository.VehicleRepository;
 import vn.edu.ut.its.security.SecurityUtils;
 import vn.edu.ut.its.service.PaymentService;
 import vn.edu.ut.its.util.VnpayUtil;
@@ -66,11 +65,15 @@ public class PaymentServiceImpl implements PaymentService {
     private final RideSessionRepository rideSessionRepository;
     private final BookingRepository bookingRepository;
     private final UserRepository userRepository;
+    private final VehicleRepository vehicleRepository;
     private final VnpayConfig vnpayConfig;
 
     private static final DateTimeFormatter RESPONSE_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
     private static final DateTimeFormatter REQUEST_DATE_FORMAT = DateTimeFormatter.ofPattern("dd-MM-uuuu")
             .withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter VNPAY_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+            .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+    private static final long VNPAY_ORDER_MINUTES = 15;
 
     // ==================== CREATE - Tạo thanh toán ====================
     @Override
@@ -95,9 +98,13 @@ public class PaymentServiceImpl implements PaymentService {
         if (paymentMethod != PaymentMethod.Cash && paymentMethod != PaymentMethod.Vnpay) {
             throw new BusinessRuleViolationException("Phương thức thanh toán được hỗ trợ: tiền mặt hoặc VNPay.");
         }
+        if (paymentMethod == PaymentMethod.Vnpay && !isVnpayAvailable()) {
+            throw new BusinessRuleViolationException("VNPay Sandbox chưa được cấu hình.");
+        }
 
         RideSession rideSession = null;
         Booking booking = null;
+        List<Payment> pending;
 
         if (requestDTO.getRideSessionId() != null) {
             rideSession = rideSessionRepository.findByIdForUpdate(requestDTO.getRideSessionId())
@@ -112,13 +119,9 @@ public class PaymentServiceImpl implements PaymentService {
             if (feeType == FeeType.RIDE_FEE) {
                 validateOverpayment(requestDTO.getAmount(), rideSession);
             }
-            if (paymentMethod == PaymentMethod.Vnpay) {
-                failPriorPendingPaymentsForRide(rideSession.getId());
-            }
-        }
-
-        if (requestDTO.getBookingId() != null) {
-            booking = bookingRepository.findByIdForUpdate(requestDTO.getBookingId())
+            pending = paymentRepository.findByRideSession_IdAndStatus(rideSession.getId(), PaymentStatus.PENDING);
+        } else {
+            booking = lockBooking(requestDTO.getBookingId())
                     .orElseThrow(() -> new ResourceNotFoundException(
                     "Không tìm thấy lượt đặt giữ với ID: " + requestDTO.getBookingId()));
 
@@ -128,9 +131,28 @@ public class PaymentServiceImpl implements PaymentService {
                     "Bạn không có quyền thanh toán cho lượt đặt giữ của người dùng khác.");
 
             validateBookingDeposit(requestDTO.getAmount(), booking);
-            if (paymentMethod == PaymentMethod.Vnpay) {
-                failPriorPendingPaymentsForBooking(booking.getId());
+            pending = paymentRepository.findByBooking_IdAndStatus(booking.getId(), PaymentStatus.PENDING);
+        }
+
+        Payment openOrder = null;
+        LocalDateTime now = LocalDateTime.now();
+        for (Payment candidate : pending) {
+            if (candidate.getPaymentMethod() != PaymentMethod.Vnpay) {
+                continue;
             }
+            if (isVnpayOrderExpired(candidate, now)) {
+                candidate.setStatus(PaymentStatus.FAILED);
+            } else if (openOrder == null || candidate.getId() < openOrder.getId()) {
+                openOrder = candidate;
+            }
+        }
+        if (openOrder != null) {
+            if (paymentMethod != PaymentMethod.Vnpay || openOrder.getAmount().compareTo(requestDTO.getAmount()) != 0) {
+                throw new BusinessRuleViolationException("Giao dịch VNPay đang chờ xác nhận. Hãy kiểm tra lại trước khi thanh toán tiếp.");
+            }
+            PaymentResponseDTO response = mapToResponseDTO(openOrder);
+            response.setPaymentUrl(generateVnpayUrl(openOrder, request));
+            return response;
         }
 
         Payment payment = Payment.builder()
@@ -140,7 +162,7 @@ public class PaymentServiceImpl implements PaymentService {
                 .rideSession(rideSession)
                 .booking(booking)
                 .status(paymentMethod == PaymentMethod.Cash ? PaymentStatus.SUCCESS : PaymentStatus.PENDING)
-                .paymentTime(LocalDateTime.now())
+                .paymentTime(now)
                 .build();
 
         Payment savedPayment = paymentRepository.save(payment);
@@ -259,6 +281,7 @@ public class PaymentServiceImpl implements PaymentService {
                 .totalFee(totalFee)
                 .paidFee(sumPaid)
                 .remainingFee(remainingDebt)
+                .vnpayAvailable(isVnpayAvailable())
                 .build();
     }
 
@@ -323,6 +346,9 @@ public class PaymentServiceImpl implements PaymentService {
                     "Chỉ có thể hủy giao dịch đang ở trạng thái PENDING. Giao dịch hiện tại đang ở trạng thái "
                     + payment.getStatus() + ".");
         }
+        if (payment.getPaymentMethod() == PaymentMethod.Vnpay && !isVnpayOrderExpired(payment, LocalDateTime.now())) {
+            throw new BusinessRuleViolationException("Giao dịch VNPay đang chờ xác nhận từ cổng thanh toán.");
+        }
 
         payment.setStatus(PaymentStatus.FAILED);
         Payment cancelledPayment = paymentRepository.save(payment);
@@ -333,7 +359,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     public ResponseEntity<String> processVnpayIpn(HttpServletRequest request) {
         try {
-            if (vnpayConfig.getSecretKey() == null || vnpayConfig.getSecretKey().isBlank()) {
+            if (!isVnpayAvailable()) {
                 return ResponseEntity.ok("{\"RspCode\":\"97\",\"Message\":\"Invalid Checksum\"}");
             }
 
@@ -367,7 +393,7 @@ public class PaymentServiceImpl implements PaymentService {
             }
 
             Payment payment = findPaymentForSettlement(paymentId).orElse(null);
-            if (payment == null) {
+            if (payment == null || payment.getPaymentMethod() != PaymentMethod.Vnpay) {
                 return ResponseEntity.ok("{\"RspCode\":\"01\",\"Message\":\"Order not found\"}");
             }
 
@@ -385,7 +411,7 @@ public class PaymentServiceImpl implements PaymentService {
                 return ResponseEntity.ok("{\"RspCode\":\"02\",\"Message\":\"Order already confirmed\"}");
             }
 
-            if ("00".equals(request.getParameter("vnp_ResponseCode"))) {
+            if ("00".equals(fields.get("vnp_ResponseCode")) && "00".equals(fields.get("vnp_TransactionStatus"))) {
                 // Guard against duplicate settlement after the ride/booking is already paid
                 if (payment.getRideSession() != null) {
                     RideSession session = payment.getRideSession();
@@ -466,9 +492,15 @@ public class PaymentServiceImpl implements PaymentService {
         if (target.getRideSessionId() != null) {
             rideSessionRepository.findByIdForUpdate(target.getRideSessionId());
         } else if (target.getBookingId() != null) {
-            bookingRepository.findByIdForUpdate(target.getBookingId());
+            lockBooking(target.getBookingId());
         }
         return paymentRepository.findById(id);
+    }
+
+    private Optional<Booking> lockBooking(Long bookingId) {
+        return bookingRepository.findVehicleId(bookingId)
+                .flatMap(vehicleRepository::findByIdForUpdate)
+                .flatMap(vehicle -> bookingRepository.findByIdForUpdate(bookingId));
     }
 
     private boolean canPayBookingDeposit(Booking booking) {
@@ -509,14 +541,9 @@ public class PaymentServiceImpl implements PaymentService {
         vnp_Params.put("vnp_ReturnUrl", vnpayConfig.getVnpReturnUrl());
         vnp_Params.put("vnp_IpAddr", vnp_IpAddr);
 
-        Calendar cld = Calendar.getInstance(TimeZone.getTimeZone("Etc/GMT+7"));
-        SimpleDateFormat formatter = new SimpleDateFormat("yyyyMMddHHmmss");
-        String vnp_CreateDate = formatter.format(cld.getTime());
-        vnp_Params.put("vnp_CreateDate", vnp_CreateDate);
-
-        cld.add(Calendar.MINUTE, 15);
-        String vnp_ExpireDate = formatter.format(cld.getTime());
-        vnp_Params.put("vnp_ExpireDate", vnp_ExpireDate);
+        var issuedAt = payment.getPaymentTime().atZone(ZoneId.systemDefault());
+        vnp_Params.put("vnp_CreateDate", VNPAY_DATE_FORMAT.format(issuedAt));
+        vnp_Params.put("vnp_ExpireDate", VNPAY_DATE_FORMAT.format(issuedAt.plusMinutes(VNPAY_ORDER_MINUTES)));
 
         String queryUrl = VnpayUtil.getPaymentURL(vnp_Params, true);
         String hashData = VnpayUtil.getPaymentURL(vnp_Params, false);
@@ -602,20 +629,14 @@ public class PaymentServiceImpl implements PaymentService {
         return remaining.compareTo(BigDecimal.ZERO) > 0 ? remaining : BigDecimal.ZERO;
     }
 
-    private void failPriorPendingPaymentsForRide(Long sessionId) {
-        List<Payment> pending = paymentRepository.findByRideSession_IdAndStatus(sessionId, PaymentStatus.PENDING);
-        if (!pending.isEmpty()) {
-            pending.forEach(p -> p.setStatus(PaymentStatus.FAILED));
-            paymentRepository.saveAll(pending);
-        }
+    private boolean isVnpayAvailable() {
+        return vnpayConfig.getSecretKey() != null && !vnpayConfig.getSecretKey().isBlank()
+                && vnpayConfig.getVnpTmnCode() != null && !vnpayConfig.getVnpTmnCode().isBlank()
+                && vnpayConfig.getVnpReturnUrl() != null && !vnpayConfig.getVnpReturnUrl().isBlank();
     }
 
-    private void failPriorPendingPaymentsForBooking(Long bookingId) {
-        List<Payment> pending = paymentRepository.findByBooking_IdAndStatus(bookingId, PaymentStatus.PENDING);
-        if (!pending.isEmpty()) {
-            pending.forEach(p -> p.setStatus(PaymentStatus.FAILED));
-            paymentRepository.saveAll(pending);
-        }
+    private boolean isVnpayOrderExpired(Payment payment, LocalDateTime now) {
+        return !payment.getPaymentTime().plusMinutes(VNPAY_ORDER_MINUTES).isAfter(now);
     }
 
     private Long resolvePaymentOwnerId(Payment payment) {

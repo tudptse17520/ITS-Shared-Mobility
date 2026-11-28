@@ -16,4 +16,5 @@ public class PaymentDebtResponseDTO {
     private BigDecimal totalFee;
     private BigDecimal paidFee;
     private BigDecimal remainingFee;
+    private boolean vnpayAvailable;
 }

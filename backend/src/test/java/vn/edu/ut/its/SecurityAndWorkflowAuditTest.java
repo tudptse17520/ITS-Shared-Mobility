@@ -22,6 +22,7 @@ import vn.edu.ut.its.entity.Booking;
 import vn.edu.ut.its.entity.Payment;
 import vn.edu.ut.its.entity.User;
 import vn.edu.ut.its.entity.Vehicle;
+import vn.edu.ut.its.exception.BusinessRuleViolationException;
 import vn.edu.ut.its.repository.BookingRepository;
 import vn.edu.ut.its.repository.PaymentRepository;
 import vn.edu.ut.its.repository.RideSessionRepository;
@@ -202,6 +203,13 @@ class SecurityAndWorkflowAuditTest {
                 .andExpect(jsonPath("$.status").value("CONFIRMED"));
 
         try {
+            mockMvc.perform(get("/api/v1/mobility/state").header("Authorization", userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.reservation.vehicleId").value(vehicle.getId().intValue()));
+            mockMvc.perform(get("/api/v1/mobility/state").header("Authorization", otherToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.reservation").doesNotExist());
+
             // "thanh.tu" cannot cancel "user"'s reservation
             mockMvc.perform(post("/api/v1/mobility/vehicles/" + vehicle.getId() + "/cancel-reserve")
                             .header("Authorization", otherToken))
@@ -239,6 +247,10 @@ class SecurityAndWorkflowAuditTest {
                             .header("Authorization", userToken))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status").value("AWAITING_PAYMENT"));
+            mockMvc.perform(get("/api/v1/mobility/state").header("Authorization", userToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeRide").doesNotExist())
+                    .andExpect(jsonPath("$.awaitingPayment.sessionId").value((int) sessionId));
 
             // Other user cannot read owner's debt or pay owner's ride
             mockMvc.perform(get("/api/v1/payments/ride-sessions/" + sessionId + "/debt")
@@ -358,13 +370,15 @@ class SecurityAndWorkflowAuditTest {
         var debt = paymentService.getRemainingDebt(sessionId);
         BigDecimal fare = debt.getRemainingFee();
 
-        // Create first VNPay link, then create a second one -> first PENDING must be failed cleanly
+        // Retrying the same charge reuses the pending order.
         var first = paymentService.createPayment(new PaymentRequestDTO(
                 sessionId, null, fare, PaymentMethod.Vnpay, FeeType.RIDE_FEE), null);
         var second = paymentService.createPayment(new PaymentRequestDTO(
                 sessionId, null, fare, PaymentMethod.Vnpay, FeeType.RIDE_FEE), null);
-        assertEquals(PaymentStatus.FAILED, paymentRepository.findById(first.getId()).orElseThrow().getStatus());
+        assertEquals(first.getId(), second.getId());
         assertEquals(PaymentStatus.PENDING, paymentRepository.findById(second.getId()).orElseThrow().getStatus());
+        assertThrows(BusinessRuleViolationException.class, () -> paymentService.createPayment(new PaymentRequestDTO(
+                sessionId, null, fare, PaymentMethod.Cash, FeeType.RIDE_FEE), null));
 
         // Invalid signature -> RspCode 97
         String vnpAmount = String.valueOf(fare.multiply(new BigDecimal("100")).longValue());
@@ -395,11 +409,13 @@ class SecurityAndWorkflowAuditTest {
         validParams.put("vnp_TxnRef", String.valueOf(second.getId()));
         validParams.put("vnp_Amount", vnpAmount);
         validParams.put("vnp_ResponseCode", "00");
+        validParams.put("vnp_TransactionStatus", "00");
         String validHash = VnpayUtil.hashAllFields(new HashMap<>(validParams), TEST_SECRET);
         mockMvc.perform(get("/api/v1/payments/vnpay-return")
                         .param("vnp_TxnRef", validParams.get("vnp_TxnRef"))
                         .param("vnp_Amount", validParams.get("vnp_Amount"))
                         .param("vnp_ResponseCode", "00")
+                        .param("vnp_TransactionStatus", "00")
                         .param("vnp_SecureHash", validHash))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"));
@@ -409,6 +425,7 @@ class SecurityAndWorkflowAuditTest {
                         .param("vnp_TxnRef", validParams.get("vnp_TxnRef"))
                         .param("vnp_Amount", validParams.get("vnp_Amount"))
                         .param("vnp_ResponseCode", "00")
+                        .param("vnp_TransactionStatus", "00")
                         .param("vnp_SecureHash", validHash))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("\"RspCode\":\"00\"")));
@@ -421,6 +438,7 @@ class SecurityAndWorkflowAuditTest {
                         .param("vnp_TxnRef", validParams.get("vnp_TxnRef"))
                         .param("vnp_Amount", validParams.get("vnp_Amount"))
                         .param("vnp_ResponseCode", "00")
+                        .param("vnp_TransactionStatus", "00")
                         .param("vnp_SecureHash", validHash))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("\"RspCode\":\"02\"")));
