@@ -2,7 +2,6 @@ package vn.edu.ut.its.mobility.network
 
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Converter
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -41,10 +40,6 @@ object RetrofitClient {
         }
     }
 
-    private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BODY
-    }
-
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -62,7 +57,6 @@ object RetrofitClient {
             }
             response
         }
-        .addInterceptor(loggingInterceptor)
         .build()
 
     val api: ItsApiService by lazy {
