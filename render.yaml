@@ -27,7 +27,7 @@ services:
       - key: APP_SECURITY_REQUIRE_AUTH
         value: "true"
       - key: APP_CORS_ALLOWED_ORIGINS
-        value: "https://its-shared-mobility.web.app"
+        value: "https://its-shared-mobility.web.app,https://its-shared-mobility.vercel.app"
       - key: ITS_DEMO_SEED
         value: "false"
       - key: VNPAY_TMN_CODE
