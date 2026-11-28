@@ -156,3 +156,8 @@ mobile-android/.idea/
 # Duplicate static recordings (keep docs/recordings/)
 # ==================================================
 frontend/public/recordings/
+
+# ==================================================
+# Firebase CLI cache
+# ==================================================
+.firebase/
