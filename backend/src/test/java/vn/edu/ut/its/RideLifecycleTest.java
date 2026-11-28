@@ -12,6 +12,7 @@ import vn.edu.ut.its.dto.mobility.StartRideRequestDTO;
 import vn.edu.ut.its.dto.request.PaymentRequestDTO;
 import vn.edu.ut.its.exception.BusinessRuleViolationException;
 import vn.edu.ut.its.repository.UserRepository;
+import vn.edu.ut.its.repository.PaymentRepository;
 import vn.edu.ut.its.repository.RideSessionRepository;
 import vn.edu.ut.its.service.PaymentService;
 import vn.edu.ut.its.service.RideSessionService;
@@ -20,6 +21,11 @@ import vn.edu.ut.its.service.SharedMobilityService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -34,6 +40,8 @@ class RideLifecycleTest {
     private SharedMobilityService mobility;
     @Autowired
     private PaymentService payments;
+    @Autowired
+    private PaymentRepository paymentRecords;
     @Autowired
     private RideSessionService sessions;
     @Autowired
@@ -81,5 +89,35 @@ class RideLifecycleTest {
         assertEquals(PaymentStatus.SUCCESS, payments.createPayment(payment, null).getStatus());
         assertEquals("COMPLETED", mobility.getRideSession(sessionId).getStatus());
         assertEquals(0, payments.getRemainingDebt(sessionId).getRemainingFee().signum());
+    }
+
+    @Test
+    void simultaneousCashConfirmationsRecordOnlyTheFinalFare() throws Exception {
+        Long userId = users.findByUsername("user").orElseThrow().getId();
+        var started = mobility.startRide(StartRideRequestDTO.builder()
+                .userId(userId).vehicleCode("ITS-BK-003").build());
+        var ended = mobility.endRide(started.getSessionId(), null);
+        var payment = new PaymentRequestDTO(ended.getSessionId(), null, ended.getTotalFee(),
+                PaymentMethod.Cash, FeeType.RIDE_FEE);
+
+        var executor = Executors.newFixedThreadPool(2);
+        var ready = new CyclicBarrier(2);
+        Callable<Boolean> confirm = () -> {
+            ready.await(10, TimeUnit.SECONDS);
+            try {
+                return payments.createPayment(payment, null).getStatus() == PaymentStatus.SUCCESS;
+            } catch (BusinessRuleViolationException ex) {
+                return false;
+            }
+        };
+        try {
+            var attempts = executor.invokeAll(List.of(confirm, confirm), 30, TimeUnit.SECONDS);
+            assertNotEquals(attempts.get(0).get(), attempts.get(1).get());
+            assertEquals(1, paymentRecords.findByRideSession_IdAndStatus(
+                    ended.getSessionId(), PaymentStatus.SUCCESS).size());
+            assertEquals(0, payments.getRemainingDebt(ended.getSessionId()).getRemainingFee().signum());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

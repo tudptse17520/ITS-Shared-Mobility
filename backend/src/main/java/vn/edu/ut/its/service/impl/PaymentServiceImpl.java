@@ -12,15 +12,18 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TimeZone;
 import java.util.stream.Collectors;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import vn.edu.ut.its.config.VnpayConfig;
 import vn.edu.ut.its.constant.BookingStatus;
 import vn.edu.ut.its.constant.FeeType;
@@ -55,6 +58,7 @@ import vn.edu.ut.its.util.VnpayUtil;
 @Service
 @RequiredArgsConstructor
 @Transactional
+@Slf4j
 public class PaymentServiceImpl implements PaymentService {
 
     private final PaymentRepository paymentRepository;
@@ -96,7 +100,7 @@ public class PaymentServiceImpl implements PaymentService {
         Booking booking = null;
 
         if (requestDTO.getRideSessionId() != null) {
-            rideSession = rideSessionRepository.findById(requestDTO.getRideSessionId())
+            rideSession = rideSessionRepository.findByIdForUpdate(requestDTO.getRideSessionId())
                     .orElseThrow(() -> new ResourceNotFoundException(
                     "Không tìm thấy chuyến đi với ID: " + requestDTO.getRideSessionId()));
 
@@ -106,7 +110,7 @@ public class PaymentServiceImpl implements PaymentService {
                     "Bạn không có quyền thanh toán cho chuyến đi của người dùng khác.");
 
             if (feeType == FeeType.RIDE_FEE) {
-                validateOverpayment(requestDTO, rideSession);
+                validateOverpayment(requestDTO.getAmount(), rideSession);
             }
             if (paymentMethod == PaymentMethod.Vnpay) {
                 failPriorPendingPaymentsForRide(rideSession.getId());
@@ -114,7 +118,7 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         if (requestDTO.getBookingId() != null) {
-            booking = bookingRepository.findById(requestDTO.getBookingId())
+            booking = bookingRepository.findByIdForUpdate(requestDTO.getBookingId())
                     .orElseThrow(() -> new ResourceNotFoundException(
                     "Không tìm thấy lượt đặt giữ với ID: " + requestDTO.getBookingId()));
 
@@ -150,6 +154,9 @@ public class PaymentServiceImpl implements PaymentService {
 
         if (savedPayment.getStatus() == PaymentStatus.SUCCESS && savedPayment.getRideSession() != null) {
             checkAndCompleteRideSession(savedPayment.getRideSession());
+        }
+        if (savedPayment.getStatus() == PaymentStatus.SUCCESS && savedPayment.getBooking() != null) {
+            confirmBookingDeposit(savedPayment.getBooking());
         }
 
         return responseDTO;
@@ -257,7 +264,7 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Override
     public PaymentResponseDTO updatePaymentStatus(Long id, ManualStatusRequestDTO requestDTO) {
-        Payment payment = paymentRepository.findById(id)
+        Payment payment = findPaymentForSettlement(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                 "Không tìm thấy giao dịch thanh toán với ID: " + id));
 
@@ -279,15 +286,23 @@ public class PaymentServiceImpl implements PaymentService {
                     "Chỉ được phép cập nhật thủ công sang trạng thái SUCCESS hoặc FAILED.");
         }
 
-        payment.setStatus(newStatus);
         if (newStatus == PaymentStatus.SUCCESS) {
+            if (payment.getRideSession() != null) {
+                validateOverpayment(payment.getAmount(), payment.getRideSession());
+            } else if (payment.getBooking() != null) {
+                validateBookingDeposit(payment.getAmount(), payment.getBooking());
+            }
             payment.setPaymentTime(LocalDateTime.now());
         }
+        payment.setStatus(newStatus);
 
         Payment updatedPayment = paymentRepository.save(payment);
 
         if (newStatus == PaymentStatus.SUCCESS && updatedPayment.getRideSession() != null) {
             checkAndCompleteRideSession(updatedPayment.getRideSession());
+        }
+        if (newStatus == PaymentStatus.SUCCESS && updatedPayment.getBooking() != null) {
+            confirmBookingDeposit(updatedPayment.getBooking());
         }
 
         return mapToResponseDTO(updatedPayment);
@@ -296,7 +311,7 @@ public class PaymentServiceImpl implements PaymentService {
     // ==================== PATCH - Hủy giao dịch ====================
     @Override
     public PaymentResponseDTO cancelPayment(Long id) {
-        Payment payment = paymentRepository.findById(id)
+        Payment payment = findPaymentForSettlement(id)
                 .orElseThrow(() -> new ResourceNotFoundException(
                 "Không tìm thấy giao dịch thanh toán với ID: " + id));
 
@@ -351,7 +366,7 @@ public class PaymentServiceImpl implements PaymentService {
                 return ResponseEntity.ok("{\"RspCode\":\"01\",\"Message\":\"Order not found\"}");
             }
 
-            Payment payment = paymentRepository.findById(paymentId).orElse(null);
+            Payment payment = findPaymentForSettlement(paymentId).orElse(null);
             if (payment == null) {
                 return ResponseEntity.ok("{\"RspCode\":\"01\",\"Message\":\"Order not found\"}");
             }
@@ -380,7 +395,8 @@ public class PaymentServiceImpl implements PaymentService {
                         return ResponseEntity.ok("{\"RspCode\":\"02\",\"Message\":\"Order already confirmed\"}");
                     }
                 }
-                if (payment.getBooking() != null && paymentCustomRepository.sumSuccessfulAmountByBookingId(payment.getBooking().getId()).signum() > 0) {
+                if (payment.getBooking() != null && (!canPayBookingDeposit(payment.getBooking())
+                        || paymentCustomRepository.sumSuccessfulAmountByBookingId(payment.getBooking().getId()).signum() > 0)) {
                     payment.setStatus(PaymentStatus.FAILED);
                     paymentRepository.save(payment);
                     return ResponseEntity.ok("{\"RspCode\":\"02\",\"Message\":\"Order already confirmed\"}");
@@ -395,9 +411,7 @@ public class PaymentServiceImpl implements PaymentService {
 
             // If this payment was for a Booking, confirm it
             if (payment.getStatus() == PaymentStatus.SUCCESS && payment.getBooking() != null) {
-                Booking booking = payment.getBooking();
-                booking.setStatus(BookingStatus.CONFIRMED);
-                bookingRepository.save(booking);
+                confirmBookingDeposit(payment.getBooking());
             }
 
             // If this payment was for a RideSession, check if fully paid to complete it
@@ -407,6 +421,8 @@ public class PaymentServiceImpl implements PaymentService {
 
             return ResponseEntity.ok("{\"RspCode\":\"00\",\"Message\":\"Confirm Success\"}");
         } catch (Exception e) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            log.error("Không thể xác nhận giao dịch VNPay.", e);
             return ResponseEntity.ok("{\"RspCode\":\"99\",\"Message\":\"Unknown error\"}");
         }
     }
@@ -442,6 +458,30 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     // ==================== Private Helpers ====================
+    private Optional<Payment> findPaymentForSettlement(Long id) {
+        var target = paymentRepository.findTarget(id).orElse(null);
+        if (target == null) {
+            return Optional.empty();
+        }
+        if (target.getRideSessionId() != null) {
+            rideSessionRepository.findByIdForUpdate(target.getRideSessionId());
+        } else if (target.getBookingId() != null) {
+            bookingRepository.findByIdForUpdate(target.getBookingId());
+        }
+        return paymentRepository.findById(id);
+    }
+
+    private boolean canPayBookingDeposit(Booking booking) {
+        return (booking.getStatus() == BookingStatus.PENDING || booking.getStatus() == BookingStatus.CONFIRMED)
+                && (booking.getExpiredAt() == null || booking.getExpiredAt().isAfter(LocalDateTime.now()));
+    }
+
+    private void confirmBookingDeposit(Booking booking) {
+        if (booking.getStatus() == BookingStatus.PENDING) {
+            booking.setStatus(BookingStatus.CONFIRMED);
+        }
+    }
+
     private String generateVnpayUrl(Payment payment, HttpServletRequest request) {
         String vnp_Version = VnpayConfig.VNP_VERSION;
         String vnp_Command = VnpayConfig.VNP_COMMAND;
@@ -509,7 +549,7 @@ public class PaymentServiceImpl implements PaymentService {
      * 100% với mức niêm yết.
      */
     private void validateBookingDeposit(BigDecimal amount, Booking booking) {
-        if (booking.getStatus() != BookingStatus.PENDING && booking.getStatus() != BookingStatus.CONFIRMED) {
+        if (!canPayBookingDeposit(booking)) {
             throw new BusinessRuleViolationException("Đơn đặt giữ xe hiện ở trạng thái " + booking.getStatus() + ", không thể thanh toán tiền cọc.");
         }
         if (paymentCustomRepository.sumSuccessfulAmountByBookingId(booking.getId()).signum() > 0) {
@@ -538,7 +578,7 @@ public class PaymentServiceImpl implements PaymentService {
      * E3: Validate Overpayment Violation. Kiểm tra tổng tiền thanh toán không
      * vượt quá total_fee còn nợ của chuyến đi.
      */
-    private void validateOverpayment(PaymentRequestDTO dto, RideSession session) {
+    private void validateOverpayment(BigDecimal amount, RideSession session) {
         if (session.getStatus() == RideSessionStatus.COMPLETED) {
             throw new BusinessRuleViolationException("Chuyến đi này đã hoàn tất thanh toán.");
         }
@@ -546,7 +586,7 @@ public class PaymentServiceImpl implements PaymentService {
         if (remainingDebt.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessRuleViolationException("Chuyến đi này không còn dư nợ cần thanh toán.");
         }
-        if (dto.getAmount().compareTo(remainingDebt) > 0) {
+        if (amount.compareTo(remainingDebt) > 0) {
             throw new BusinessRuleViolationException(
                     "Tổng số tiền thanh toán vượt quá cước chuyến đi.");
         }
