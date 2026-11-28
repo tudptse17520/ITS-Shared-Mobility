@@ -11,6 +11,7 @@ import vn.edu.ut.its.constant.PaymentStatus;
 import vn.edu.ut.its.dto.mobility.StartRideRequestDTO;
 import vn.edu.ut.its.dto.request.PaymentRequestDTO;
 import vn.edu.ut.its.exception.BusinessRuleViolationException;
+import vn.edu.ut.its.exception.ConflictException;
 import vn.edu.ut.its.repository.UserRepository;
 import vn.edu.ut.its.repository.PaymentRepository;
 import vn.edu.ut.its.repository.RideSessionRepository;
@@ -116,6 +117,37 @@ class RideLifecycleTest {
             assertEquals(1, paymentRecords.findByRideSession_IdAndStatus(
                     ended.getSessionId(), PaymentStatus.SUCCESS).size());
             assertEquals(0, payments.getRemainingDebt(ended.getSessionId()).getRemainingFee().signum());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void riderCanOpenOnlyOneVehicleAtATime() throws Exception {
+        Long userId = users.findByUsername("user").orElseThrow().getId();
+        var executor = Executors.newFixedThreadPool(2);
+        var ready = new CyclicBarrier(2);
+        var attempts = List.of("ITS-BK-003", "ITS-EB-005").stream()
+                .<Callable<Long>>map(vehicleCode -> () -> {
+                    ready.await(10, TimeUnit.SECONDS);
+                    try {
+                        return mobility.startRide(StartRideRequestDTO.builder()
+                                .userId(userId).vehicleCode(vehicleCode).build()).getSessionId();
+                    } catch (ConflictException ex) {
+                        return null;
+                    }
+                })
+                .toList();
+        try {
+            var results = executor.invokeAll(attempts, 30, TimeUnit.SECONDS);
+            Long first = results.get(0).get();
+            Long second = results.get(1).get();
+            assertTrue((first == null) != (second == null));
+            assertEquals(first != null ? first : second,
+                    mobility.getActiveRideForCurrentUser(userId).getSessionId());
+            var ended = mobility.endRide(first != null ? first : second, null);
+            payments.createPayment(new PaymentRequestDTO(ended.getSessionId(), null, ended.getTotalFee(),
+                    PaymentMethod.Cash, FeeType.RIDE_FEE), null);
         } finally {
             executor.shutdownNow();
         }

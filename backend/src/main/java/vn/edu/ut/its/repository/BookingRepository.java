@@ -19,9 +19,21 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     @Query("select booking from Booking booking where booking.id = :id")
     Optional<Booking> findByIdForUpdate(@Param("id") Long id);
 
-    List<Booking> findByStatusAndExpiredAtBefore(BookingStatus status, LocalDateTime now);
+    @Query("""
+            select booking.id from Booking booking
+            where booking.status in :statuses and booking.expiredAt <= :now
+            order by booking.vehicle.id, booking.id
+            """)
+    List<Long> findExpiredBookingIds(@Param("statuses") List<BookingStatus> statuses, @Param("now") LocalDateTime now);
+
+    @Query("select booking.vehicle.id from Booking booking where booking.id = :id")
+    Optional<Long> findVehicleId(@Param("id") Long id);
 
     List<Booking> findByUserId(Long userId);
 
-    Optional<Booking> findFirstByVehicleIdAndStatusOrderByIdDesc(Long vehicleId, BookingStatus status);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Booking> findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(Long vehicleId, BookingStatus status);
+
+    Optional<Booking> findFirstByUserIdAndStatusAndStationDockIsNullAndExpiredAtAfterOrderByIdDesc(
+            Long userId, BookingStatus status, LocalDateTime now);
 }

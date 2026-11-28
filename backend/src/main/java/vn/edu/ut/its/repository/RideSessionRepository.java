@@ -22,6 +22,9 @@ public interface RideSessionRepository extends JpaRepository<RideSession, Long> 
     @Query("select ride from RideSession ride where ride.id = :id")
     Optional<RideSession> findByIdForUpdate(@Param("id") Long id);
 
+    @Query("select ride.vehicle.id from RideSession ride where ride.id = :id")
+    Optional<Long> findVehicleId(@Param("id") Long id);
+
     /**
      * Check if any ride session with the given status exists for vehicles of a specific vehicle type.
      * Uses Spring Data JPA derived query through nested property: vehicle -> vehicleType -> id.
@@ -37,6 +40,9 @@ public interface RideSessionRepository extends JpaRepository<RideSession, Long> 
     java.util.List<RideSession> findByUser_IdOrderByStartedAtDesc(Long userId);
 
     java.util.Optional<RideSession> findFirstByUser_IdAndStatusAndEndedAtIsNullOrderByStartedAtDesc(Long userId, RideSessionStatus status);
+
+    Optional<RideSession> findFirstByUser_IdAndStatusAndEndedAtIsNotNullOrderByEndedAtDesc(
+            Long userId, RideSessionStatus status);
 
     @org.springframework.data.jpa.repository.Query("""
             SELECT DISTINCT r FROM RideSession r

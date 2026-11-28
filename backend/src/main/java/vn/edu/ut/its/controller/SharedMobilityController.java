@@ -88,6 +88,12 @@ public class SharedMobilityController {
         return ResponseEntity.ok(sharedMobilityService.getActiveRideForCurrentUser(userId));
     }
 
+    @Operation(summary = "Khôi phục lượt giữ xe, chuyến đang chạy và chuyến chờ thanh toán của tài khoản")
+    @GetMapping("/state")
+    public ResponseEntity<MobilityStateResponseDTO> getCurrentMobilityState() {
+        return ResponseEntity.ok(sharedMobilityService.getCurrentMobilityState());
+    }
+
     @Operation(summary = "Lịch sử chuyến đi của người dùng")
     @GetMapping("/rides/history")
     public ResponseEntity<List<RideSessionResponseDTO>> getRideHistory(@RequestParam(required = false) Long userId) {

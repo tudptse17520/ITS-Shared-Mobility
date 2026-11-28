@@ -46,7 +46,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
 
     @Override
     public TelemetryLogResponseDTO ingestTelemetry(IotTelemetryRequestDTO request) {
-        Vehicle vehicle = vehicleRepository.findById(request.getVehicleId())
+        Vehicle vehicle = vehicleRepository.findByIdForUpdate(request.getVehicleId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện với ID: " + request.getVehicleId()));
 
         double prevLat = vehicle.getLatitude() != null ? vehicle.getLatitude() : request.getLatitude();
@@ -104,7 +104,11 @@ public class IotSimulationServiceImpl implements IotSimulationService {
 
     @Override
     public RideSessionResponseDTO simulateRideStep(Long sessionId) {
-        RideSession session = rideSessionRepository.findById(sessionId)
+        Long vehicleId = rideSessionRepository.findVehicleId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến đi ID: " + sessionId));
+        Vehicle vehicle = vehicleRepository.findByIdForUpdate(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện của chuyến đi."));
+        RideSession session = rideSessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến đi ID: " + sessionId));
 
         SecurityUtils.assertAdminOrOwner(
@@ -116,7 +120,6 @@ public class IotSimulationServiceImpl implements IotSimulationService {
             throw new BusinessRuleViolationException("Chuyến đi đã kết thúc, không thể mô phỏng di chuyển tiếp.");
         }
 
-        Vehicle vehicle = session.getVehicle();
         double currentLat = vehicle.getLatitude() != null ? vehicle.getLatitude() : 10.8045;
         double currentLng = vehicle.getLongitude() != null ? vehicle.getLongitude() : 106.7166;
 
@@ -149,7 +152,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
 
     @Override
     public FleetVehicleResponseDTO controlVehicle(Long vehicleId, IotControlRequestDTO request) {
-        Vehicle vehicle = vehicleRepository.findById(vehicleId)
+        Vehicle vehicle = vehicleRepository.findByIdForUpdate(vehicleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện với ID: " + vehicleId));
 
         String cmd = request.getCommand().trim().toUpperCase();
