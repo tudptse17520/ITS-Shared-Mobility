@@ -23,9 +23,9 @@ public class SystemConfig {
     @Column(name = "config_key", nullable = false, unique = true, length = 100)
     private String configKey;
 
-    @Column(name = "config_value", nullable = false, columnDefinition = "nvarchar(500)")
+    @Column(name = "config_value", nullable = false, length = 500)
     private String configValue;
 
-    @Column(columnDefinition = "nvarchar(500)")
+    @Column(length = 500)
     private String description;
 }

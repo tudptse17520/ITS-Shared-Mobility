@@ -23,7 +23,7 @@ public class StationZone {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "zone_name", nullable = false, columnDefinition = "nvarchar(100)")
+    @Column(name = "zone_name", nullable = false, length = 100)
     private String zoneName;
 
     @Column(name = "zone_level", nullable = false)

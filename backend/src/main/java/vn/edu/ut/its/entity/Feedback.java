@@ -30,7 +30,7 @@ public class Feedback {
     @Column(name = "issue_type", nullable = false)
     private IssueType issueType;
 
-    @Column(columnDefinition = "nvarchar(500)")
+    @Column(length = 500)
     private String description;
 
     @Enumerated(EnumType.STRING)

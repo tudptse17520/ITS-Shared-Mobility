@@ -34,7 +34,7 @@ public class StationDock {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "dock_name", nullable = false, columnDefinition = "nvarchar(100)")
+    @Column(name = "dock_name", nullable = false, length = 100)
     private String dockName;
 
     @Enumerated(EnumType.STRING)

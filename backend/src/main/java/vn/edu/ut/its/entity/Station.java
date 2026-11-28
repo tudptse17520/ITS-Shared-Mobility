@@ -23,10 +23,10 @@ public class Station {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "station_name", nullable = false, columnDefinition = "nvarchar(100)")
+    @Column(name = "station_name", nullable = false, length = 100)
     private String stationName;
 
-    @Column(nullable = false, columnDefinition = "nvarchar(255)")
+    @Column(nullable = false, length = 255)
     private String address;
 
     @Column(name = "number_of_zones", nullable = false)
