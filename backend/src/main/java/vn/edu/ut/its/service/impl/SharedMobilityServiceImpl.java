@@ -94,10 +94,16 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
     @Override
     @Transactional(readOnly = true)
     public List<FleetVehicleResponseDTO> getNearbyVehicles(Double lat, Double lng, Double radiusKm, Long vehicleTypeId, Boolean onlyAvailable) {
+        validateCoordinates(lat, lng);
+        if (radiusKm != null && (!Double.isFinite(radiusKm) || radiusKm <= 0)) {
+            throw new BusinessRuleViolationException("Bán kính tìm kiếm phải lớn hơn 0.");
+        }
         double userLat = lat != null ? lat : 10.8045;
         double userLng = lng != null ? lng : 106.7166;
         double maxRadiusKm = (radiusKm != null && radiusKm > 0) ? radiusKm : runtimeConfigProvider.getDefaultSearchRadiusKm();
         boolean filterAvailable = Boolean.TRUE.equals(onlyAvailable);
+        boolean fleetOperator = SecurityUtils.getAuthenticatedUser(userRepository)
+                .map(SecurityUtils::isAdmin).orElse(false);
 
         Map<Long, String> stationNames = stationRepository.findAll().stream()
                 .collect(Collectors.toMap(Station::getId, Station::getStationName, (a, b) -> a));
@@ -105,6 +111,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
         return vehicleRepository.findByVehicleCodeIsNotNull().stream()
                 .filter(v -> v.getLatitude() != null && v.getLongitude() != null)
+                .filter(v -> fleetOperator || !"IN_USE".equalsIgnoreCase(v.getFleetStatus()))
                 .filter(v -> vehicleTypeId == null || (v.getVehicleType() != null && vehicleTypeId.equals(v.getVehicleType().getId())))
                 .filter(v -> !filterAvailable || "AVAILABLE".equalsIgnoreCase(v.getFleetStatus()))
                 .map(v -> {
@@ -207,6 +214,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
     @Override
     public RideSessionResponseDTO startRide(StartRideRequestDTO request) {
+        validateCoordinates(request.getLatitude(), request.getLongitude());
         User user = lockRider(request.getUserId());
 
         Vehicle vehicle;
@@ -256,10 +264,10 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             throw new BusinessRuleViolationException("Dung lượng pin quá thấp (" + vehicle.getBatteryLevel() + "%), không thể mở khóa.");
         }
 
-        double startLat = request.getLatitude() != null ? request.getLatitude()
-                : (vehicle.getLatitude() != null ? vehicle.getLatitude() : 10.8045);
-        double startLng = request.getLongitude() != null ? request.getLongitude()
-                : (vehicle.getLongitude() != null ? vehicle.getLongitude() : 106.7166);
+        double startLat = vehicle.getLatitude() != null ? vehicle.getLatitude()
+                : (request.getLatitude() != null ? request.getLatitude() : 10.8045);
+        double startLng = vehicle.getLongitude() != null ? vehicle.getLongitude()
+                : (request.getLongitude() != null ? request.getLongitude() : 106.7166);
 
         vehicle.setFleetStatus("IN_USE");
         vehicle.setLockStatus("UNLOCKED");
@@ -267,7 +275,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         vehicle.setLongitude(startLng);
         vehicleRepository.save(vehicle);
 
-        String sessionCode = "RIDE-" + vehicle.getVehicleCode() + "-" + (System.currentTimeMillis() % 100000);
+        String sessionCode = "RIDE-" + UUID.randomUUID();
 
         RideSession session = RideSession.builder()
                 .sessionCode(sessionCode)
@@ -319,6 +327,9 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             return mapToRideSessionDTO(session);
         }
 
+        if (request != null) {
+            validateCoordinates(request.getEndLatitude(), request.getEndLongitude());
+        }
         LocalDateTime now = LocalDateTime.now();
         double endLat = (request != null && request.getEndLatitude() != null) ? request.getEndLatitude()
                 : (vehicle.getLatitude() != null ? vehicle.getLatitude() : 10.8045);
@@ -527,14 +538,29 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
     }
 
     private Long findNearestStationId(double lat, double lng, Long preferredStationId) {
-        if (preferredStationId != null && stationRepository.existsById(preferredStationId)) {
-            return preferredStationId;
+        if (preferredStationId != null) {
+            var station = stationRepository.findById(preferredStationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trạm trả xe."));
+            if (station.getStatus() != StationStatus.ACTIVE) {
+                throw new BusinessRuleViolationException("Trạm đã chọn hiện không hoạt động.");
+            }
+            return station.getId();
         }
         return stationRepository.findAll().stream()
-                .filter(b -> b.getLatitude() != null && b.getLongitude() != null)
+                .filter(b -> b.getStatus() == StationStatus.ACTIVE && b.getLatitude() != null && b.getLongitude() != null)
                 .min(Comparator.comparingDouble(b -> GeoUtils.haversineKm(lat, lng, b.getLatitude(), b.getLongitude())))
                 .map(Station::getId)
                 .orElse(null);
+    }
+
+    private void validateCoordinates(Double lat, Double lng) {
+        if (lat == null && lng == null) {
+            return;
+        }
+        if (lat == null || lng == null || !Double.isFinite(lat) || !Double.isFinite(lng)
+                || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+            throw new BusinessRuleViolationException("Cần cung cấp cặp vĩ độ và kinh độ hợp lệ.");
+        }
     }
 
     private FleetVehicleResponseDTO mapToFleetVehicleDTO(
@@ -591,13 +617,13 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                 .vehicleTypeName(v != null && v.getVehicleType() != null ? v.getVehicleType().getTypeName() : null)
                 .startLatitude(s.getStartLatitude())
                 .startLongitude(s.getStartLongitude())
-                .currentLatitude(v != null ? v.getLatitude() : null)
-                .currentLongitude(v != null ? v.getLongitude() : null)
+                .currentLatitude(s.getEndedAt() != null ? s.getEndLatitude() : v != null ? v.getLatitude() : null)
+                .currentLongitude(s.getEndedAt() != null ? s.getEndLongitude() : v != null ? v.getLongitude() : null)
                 .endLatitude(s.getEndLatitude())
                 .endLongitude(s.getEndLongitude())
                 .distanceKm(s.getDistanceKm() != null ? s.getDistanceKm() : 0.0)
-                .currentBatteryLevel(v != null ? v.getBatteryLevel() : null)
-                .lockStatus(v != null ? v.getLockStatus() : null)
+                .currentBatteryLevel(s.getEndedAt() != null ? s.getEndBatteryLevel() : v != null ? v.getBatteryLevel() : null)
+                .lockStatus(s.getEndedAt() != null ? "LOCKED" : v != null ? v.getLockStatus() : null)
                 .startTime(s.getStartedAt().format(DATE_FORMAT))
                 .endTime(s.getEndedAt() != null ? s.getEndedAt().format(DATE_FORMAT) : null)
                 .durationMinutes(durationMinutes)

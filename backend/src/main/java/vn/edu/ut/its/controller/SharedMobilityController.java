@@ -30,6 +30,7 @@ public class SharedMobilityController {
     }
 
     @Operation(summary = "Danh sách toàn bộ đội xe")
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/vehicles")
     public ResponseEntity<List<FleetVehicleResponseDTO>> getAllFleetVehicles() {
         return ResponseEntity.ok(sharedMobilityService.getAllFleetVehicles());
