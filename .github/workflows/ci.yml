@@ -2,7 +2,7 @@ name: ITS-Shared-Mobility CI
 
 on:
   push:
-    branches: [main, develop, "fix/*", "feat/*", "codex/*"]
+    branches: [main, develop, "fix/*", "feat/*"]
   pull_request:
     branches: [main, develop]
 
