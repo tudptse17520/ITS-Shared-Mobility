@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -41,10 +42,24 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "VIETMAP_API_KEY", "\"$vietmapKey\"")
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        manifestPlaceholders["allowCleartextTraffic"] = "false"
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["allowCleartextTraffic"] = "true"
+        }
         release {
+            val apiBaseUrl = resolveConfig(
+                "RELEASE_API_BASE_URL",
+                "https://its-shared-mobility-api.onrender.com/api/v1/"
+            )
+            val apiUri = URI(apiBaseUrl)
+            require(apiUri.scheme == "https" && !apiUri.host.isNullOrBlank()
+                && apiUri.userInfo == null && apiUri.query == null && apiUri.fragment == null
+                && apiBaseUrl.endsWith("/")
+            ) { "RELEASE_API_BASE_URL must be an HTTPS API base URL ending in /." }
+            buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -82,7 +97,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.navigation:navigation-compose:2.8.1")
 
     // Google Maps SDK & Maps Compose (kết hợp TileOverlay VietMap / OSM)
     implementation("com.google.android.gms:play-services-maps:19.0.0")
