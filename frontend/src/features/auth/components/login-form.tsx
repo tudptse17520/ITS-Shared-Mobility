@@ -6,7 +6,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
-import { ArrowRightIcon as ArrowRight, EyeIcon as Eye, EyeSlashIcon as EyeOff, CircleNotchIcon as Loader2, ShieldIcon as Shield, UserIcon as User } from "@phosphor-icons/react/ssr";
+import { ArrowRightIcon as ArrowRight, EyeIcon as Eye, EyeSlashIcon as EyeOff, CircleNotchIcon as Loader2 } from "@phosphor-icons/react/ssr";
 
 import { loginSchema, type LoginFormData } from "../schemas/login.schema";
 import { useLogin } from "../hooks/use-login";
@@ -66,21 +66,6 @@ export function LoginForm() {
     });
   };
 
-  // Điền thông tin đăng nhập nhanh vào form
-  const handleQuickLogin = (role: 'ADMIN' | 'USER') => {
-    const credentials = {
-      ADMIN: { username: "admin", password: "password" },
-      USER: { username: "user", password: "password" },
-    };
-
-    const { username, password } = credentials[role];
-
-    form.setValue("username", username);
-    form.setValue("password", password);
-
-  };
-
-
   return (
     <div className="animate-fade-in w-full max-w-sm">
       <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-4xl">Đăng nhập</h1>
@@ -106,27 +91,12 @@ export function LoginForm() {
             </button>
           </div>
           {form.formState.errors.password && <p className="text-xs text-destructive">{form.formState.errors.password.message}</p>}
-          <div className="text-right">
-            <button type="button" className="text-xs font-medium text-primary hover:underline"
-              onClick={() => toast("Chưa hỗ trợ đặt lại mật khẩu.")}>Quên mật khẩu?</button>
-          </div>
         </div>
         <Button type="submit" className="h-11 w-full rounded-xl font-semibold" disabled={isPending}>
           {isPending ? <><Loader2 className="animate-spin" /> Đang đăng nhập</> : <>Đăng nhập <ArrowRight /></>}
         </Button>
       </form>
 
-      <div className="mt-5 border-t pt-4">
-        <p className="mb-2.5 text-xs font-medium text-muted-foreground">Tài khoản dùng thử</p>
-        <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="outline" onClick={() => handleQuickLogin("ADMIN")} className="h-10">
-            <Shield /> Quản trị viên
-          </Button>
-          <Button type="button" variant="outline" onClick={() => handleQuickLogin("USER")} className="h-10">
-            <User /> Khách thuê
-          </Button>
-        </div>
-      </div>
       <p className="mt-5 text-sm text-muted-foreground">
         Chưa có tài khoản? <Link href="/register" className="font-semibold text-primary hover:underline">Đăng ký</Link>
       </p>
