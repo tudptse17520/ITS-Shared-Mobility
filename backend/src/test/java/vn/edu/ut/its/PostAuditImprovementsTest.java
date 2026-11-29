@@ -238,7 +238,7 @@ class PostAuditImprovementsTest {
     }
 
     @Test
-    void sseEndpointsRejectUnauthenticatedAndAcceptQueryToken() throws Exception {
+    void sseEndpointsRequireAuthorizationHeaderAndScopeFleetToAdmins() throws Exception {
         String rawUserJwt = rawJwtFor("user");
 
         mockMvc.perform(get("/api/v1/iot/stream"))
@@ -248,9 +248,15 @@ class PostAuditImprovementsTest {
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/api/v1/iot/stream").param("token", rawUserJwt))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/iot/stream").header("Authorization", bearerFor("user")))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/iot/stream").header("Authorization", bearerFor("admin")))
                 .andExpect(request().asyncStarted());
 
-        mockMvc.perform(get("/api/v1/stations/availability-stream").param("token", rawUserJwt))
+        mockMvc.perform(get("/api/v1/stations/availability-stream").header("Authorization", bearerFor("user")))
                 .andExpect(request().asyncStarted());
     }
 

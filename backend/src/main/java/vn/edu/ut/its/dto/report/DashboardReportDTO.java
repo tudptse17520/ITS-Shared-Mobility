@@ -14,6 +14,9 @@ public class DashboardReportDTO {
     private int totalRidesStarted;
     private int totalRidesEnded;
     private int activeRides;
+    private long openFeedbackCount;
+    private int holdDurationMinutes;
+    private int lowBatteryThreshold;
     private BigDecimal totalRevenue;
     private Double occupancyRate;
     private String peakHour;

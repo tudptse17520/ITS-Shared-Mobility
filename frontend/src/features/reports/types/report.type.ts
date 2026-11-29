@@ -22,6 +22,9 @@ export interface DashboardReport {
     totalRidesEnded: number;
     totalRevenue: number;
     activeRides: number;
+    openFeedbackCount: number;
+    holdDurationMinutes: number;
+    lowBatteryThreshold: number;
     occupancyRate: number;
     peakHour: string;
     details: ReportDetail;

@@ -85,7 +85,7 @@ export default function ManagerBookingsPage() {
     <PageContainer>
       <PageHeader
         title="Quản lý Đặt giữ & Chuyến đi"
-        description="Theo dõi trực tiếp lượt giữ xe 15 phút và trạng thái chuyến đi của khách thuê."
+        description="Theo dõi lượt giữ xe và trạng thái chuyến đi của khách thuê."
       />
 
       <div className="flex flex-wrap items-center gap-2 border-b pb-3">
@@ -106,7 +106,7 @@ export default function ManagerBookingsPage() {
           onClick={() => setActiveTab("bookings")}
           className="gap-2"
         >
-          Đặt giữ xe 15 phút
+          Đặt giữ xe
           <span className="rounded-full bg-background/20 px-2 py-0.5 text-xs tabular-nums">
             {rawBookings.length}
             {activeReservationsCount > 0 ? ` (${activeReservationsCount} đang giữ)` : ""}
