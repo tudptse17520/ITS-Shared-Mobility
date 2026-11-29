@@ -46,13 +46,16 @@ object RetrofitClient {
         .writeTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val original = chain.request()
+            val requestToken = authToken
             val builder = original.newBuilder()
-            authToken?.let { token ->
+            requestToken?.let { token ->
                 builder.addHeader("Authorization", "Bearer $token")
             }
             val response = chain.proceed(builder.build())
             val path = original.url.encodedPath
-            if (response.code == 401 && !path.endsWith("/auth/login") && !path.endsWith("/auth/register")) {
+            if (response.code == 401 && requestToken != null && requestToken == authToken
+                && !path.endsWith("/auth/login") && !path.endsWith("/auth/register")
+            ) {
                 onUnauthorized?.invoke()
             }
             response

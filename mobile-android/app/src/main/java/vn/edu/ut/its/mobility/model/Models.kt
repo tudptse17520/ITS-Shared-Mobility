@@ -70,6 +70,14 @@ data class BookingResponseDto(
     val expiresAtEpochMillis: Long? = null
 )
 
+data class MobilityStateDto(
+    val reservation: ActiveReservationDto?,
+    val activeRide: RideSessionDto?,
+    val awaitingPayment: RideSessionDto?
+)
+
+data class ActiveReservationDto(val vehicleId: Long, val expiresAtEpochMillis: Long)
+
 data class StartRideRequest(
     val vehicleId: Long? = null,
     val vehicleCode: String? = null,
@@ -117,6 +125,13 @@ data class PaymentRequestDto(
     val amount: Double,
     val paymentMethod: String, // "Vnpay" | "Cash"
     val feeType: String = "RIDE_FEE"
+)
+
+data class PaymentDebtDto(
+    val totalFee: Double,
+    val paidFee: Double,
+    val remainingFee: Double,
+    val vnpayAvailable: Boolean
 )
 
 data class PaymentResponseDto(

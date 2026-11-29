@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Payment
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import vn.edu.ut.its.mobility.BuildConfig
 import vn.edu.ut.its.mobility.model.RideSessionDto
 import vn.edu.ut.its.mobility.ui.ItsButton
 import vn.edu.ut.its.mobility.ui.ItsPanel
@@ -35,8 +38,17 @@ fun PaymentVnpayScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val vndFormat = remember { NumberFormat.getNumberInstance(Locale("vi", "VN")) }
-    val amount = ride.totalFee ?: ride.estimatedFee
+    val debt = viewModel.paymentDebt
     val paymentUrl = viewModel.vnpayPaymentUrl
+    val busy = viewModel.isLoading || viewModel.isLoadingDebt
+
+    LaunchedEffect(ride.sessionId) { viewModel.refreshPaymentDebt() }
+    BackHandler {
+        if (!busy) {
+            if (paymentUrl != null) viewModel.finishVnpayFlow()
+            else viewModel.dismissPaymentScreen()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -54,7 +66,6 @@ fun PaymentVnpayScreen(
             ) {
                 VnpayWebView(
                     url = paymentUrl,
-                    onReturnUrlReached = { viewModel.finishVnpayFlow() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -65,7 +76,7 @@ fun PaymentVnpayScreen(
                         .fillMaxWidth()
                         .padding(12.dp),
                 ) {
-                    Text("Quay về bản đồ")
+                    Text("Kiểm tra giao dịch")
                 }
             }
         } else {
@@ -84,8 +95,14 @@ fun PaymentVnpayScreen(
                                 Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp), tint = colors.primary)
                                 Text("Đã kết thúc chuyến đi", color = colors.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
                             }
-                            Text("Cước chuyến đi", style = MaterialTheme.typography.labelLarge)
-                            Text("${vndFormat.format(amount)} đ", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                            Text("Số tiền còn phải trả", style = MaterialTheme.typography.labelLarge)
+                            if (debt != null) {
+                                Text("${vndFormat.format(debt.remainingFee)} đ", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                            } else if (viewModel.isLoadingDebt) {
+                                CircularProgressIndicator(Modifier.size(24.dp))
+                            } else {
+                                Text("Chưa có dữ liệu thanh toán.", style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                     ItsPanel {
@@ -95,29 +112,45 @@ fun PaymentVnpayScreen(
                             InvoiceRow("Xe", listOfNotNull(ride.vehicleCode, ride.vehicleBrand).joinToString(" · "))
                             InvoiceRow("Thời gian", "${ride.durationMinutes} phút")
                             InvoiceRow("Quãng đường", "${ride.distanceKm} km")
+                            if (debt != null) {
+                                InvoiceRow("Cước chuyến đi", "${vndFormat.format(debt.totalFee)} đ")
+                                InvoiceRow("Đã thanh toán", "${vndFormat.format(debt.paidFee)} đ")
+                            }
                         }
                     }
-                    ItsNotice(viewModel.errorMessage, isError = true)
-                    ItsButton(
-                        onClick = { viewModel.initiatePayment("Vnpay") },
-                        enabled = !viewModel.isLoading,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                    ) {
-                        Icon(Icons.Outlined.Payment, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("Thanh toán qua VNPay", fontWeight = FontWeight.SemiBold)
+                    ItsNotice(viewModel.errorMessage ?: viewModel.statusMessage, isError = viewModel.errorMessage != null)
+                    if (debt?.vnpayAvailable == true) {
+                        ItsButton(
+                            onClick = { viewModel.initiatePayment("Vnpay") },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        ) {
+                            Icon(Icons.Outlined.Payment, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text("Thanh toán qua VNPay Sandbox", fontWeight = FontWeight.SemiBold)
+                        }
+                    } else if (debt != null) {
+                        Text("VNPay Sandbox chưa được cấu hình.", style = MaterialTheme.typography.bodySmall)
                     }
                     ItsButton(
                         onClick = { viewModel.initiatePayment("Cash") },
-                        enabled = !viewModel.isLoading,
+                        enabled = !busy && debt != null,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                         outlined = true,
                     ) {
-                        Text("Trả bằng tiền mặt")
+                        Text("Ghi nhận tiền mặt mô phỏng")
+                    }
+                    if (!busy && (debt == null || debt.vnpayAvailable)) {
+                        TextButton(
+                            onClick = { viewModel.refreshPaymentDebt() },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text(if (debt == null) "Tải lại" else "Cập nhật số tiền còn phải trả")
+                        }
                     }
                     TextButton(
                         onClick = { viewModel.dismissPaymentScreen() },
-                        enabled = !viewModel.isLoading,
+                        enabled = !busy,
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                     ) {
                         Text("Để sau · Quay về bản đồ")
@@ -141,7 +174,6 @@ private fun InvoiceRow(label: String, value: String) {
 @Composable
 private fun VnpayWebView(
     url: String,
-    onReturnUrlReached: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AndroidView(
@@ -155,26 +187,21 @@ private fun VnpayWebView(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
-                        val target = request?.url?.toString().orEmpty()
-                        // Tự động chuyển localhost thành 10.0.2.2 trên Android Emulator
-                        if (target.startsWith("http://localhost:8080")) {
-                            val emulatorUrl = target.replace("http://localhost:8080", "http://10.0.2.2:8080")
-                            view?.loadUrl(emulatorUrl)
+                        val target = request?.url ?: return true
+                        if (BuildConfig.DEBUG && target.scheme == "http" && target.host == "localhost"
+                            && target.port == 8080
+                        ) {
+                            view?.loadUrl(target.buildUpon().encodedAuthority("10.0.2.2:8080").build().toString())
                             return true
                         }
-                        return false
-                    }
-
-                    override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                        super.onPageFinished(view, finishedUrl)
-                        if (finishedUrl != null && finishedUrl.contains("vnpay-return") && finishedUrl.contains("vnp_ResponseCode=00")) {
-                            // Cho người dùng thấy trang xác nhận 1 chút rồi bấm nút hoặc tự điều hướng
-                        }
+                        return target.scheme != "https"
+                            && !(BuildConfig.DEBUG && target.scheme == "http" && target.host == "10.0.2.2")
                     }
                 }
                 loadUrl(url)
             }
-        }
+        },
+        onRelease = { it.destroy() }
     )
 }
 
