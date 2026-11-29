@@ -89,6 +89,16 @@ class SecurityAndWorkflowAuditTest {
     }
 
     @Test
+    void malformedReservationRequestReturnsBadRequest() throws Exception {
+        mockMvc.perform(post("/api/v1/mobility/reserve")
+                        .header("Authorization", bearerFor("user"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"vehicleId\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
     void rejectsUnsupportedPaymentMethodsWithoutCreatingTransactions() throws Exception {
         String token = bearerFor("user");
         long paymentCount = paymentRepository.count();
