@@ -2,7 +2,7 @@ name: ITS-Shared-Mobility CI
 
 on:
   push:
-    branches: [main, develop, "fix/*", "feat/*"]
+    branches: [main, develop, "fix/*", "feat/*", "codex/*"]
   pull_request:
     branches: [main, develop]
 
@@ -92,7 +92,46 @@ jobs:
           VNPAY_HASH_SECRET: "CI_DUMMY_VNPAY_HASH_SECRET_32_BYTES"
         run: |
           chmod +x mvnw
-          ./mvnw test -B
+          ./mvnw verify -B
+          bash scripts/check-migrations.sh
+
+  backend-postgres:
+    name: Backend API & Integration Tests (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: its_ci_test
+          POSTGRES_USER: its_ci
+          POSTGRES_PASSWORD: its-ci-fixture-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U its_ci -d its_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      ITS_TEST_DB_DRIVER: org.postgresql.Driver
+      ITS_TEST_DB_URL: jdbc:postgresql://localhost:5432/its_ci_test
+      ITS_TEST_DB_USERNAME: its_ci
+      ITS_TEST_DB_PASSWORD: its-ci-fixture-only
+      JWT_SECRET: ci-its-shared-mobility-secret-key-minimum-32-bytes
+      JWT_EXPIRATION: "3600000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - run: |
+          ./mvnw verify -B
+          bash scripts/check-migrations.sh
 
   android:
     name: Mobile Android (Unit Tests & Debug APK)

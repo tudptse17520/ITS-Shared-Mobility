@@ -18,8 +18,8 @@ vn\edu\ut\its
 
 ## Prerequisites
 - Java 17
-- Maven
-- SQL Server
+- Maven Wrapper
+- SQL Server hoặc PostgreSQL
 
 ## Setup & Run
 1. Navigate to the backend directory:
@@ -27,7 +27,9 @@ vn\edu\ut\its
    cd backend/
    ```
 2. Set up environment variables:
-   Copy `.env.example` to `.env` and update the database credentials and JWT secret. Keep `APP_SECURITY_REQUIRE_AUTH=true` in normal runs. Set `ITS_DEMO_SEED=true` (or `APP_DEMO_SEED_ENABLED=true`) only for a disposable demo database; the seeder resets demo data when enabled. For an existing database, see the migration instructions below.
+   Sao chép `.env.example` thành `.env`, điền thông tin DB và JWT. Với PostgreSQL, đặt `DB_DRIVER=org.postgresql.Driver`. Giữ xác thực bật.
+   - Với DB demo trống, đặt `ITS_DEMO_SEED=true` và `ITS_DEMO_PASSWORD` dài ít nhất 12 ký tự. Seed bỏ qua DB đã có dữ liệu.
+   - Để tạo quản trị viên riêng, giữ seed tắt và điền các biến `ITS_BOOTSTRAP_ADMIN_*` trong file mẫu.
 3. Install dependencies and compile the project:
    ```bash
    .\mvnw.cmd clean compile
@@ -40,6 +42,10 @@ The backend server will start on `http://localhost:8080`.
 
 ## Upgrade an existing database
 
-For a database created before the ride schema update, back it up and test the upgrade on a copy. Stop the backend and run the [one-time upgrade script from commit `34c1098`](https://github.com/tudptse17520/ITS-Shared-Mobility/blob/34c109861b3a07944aea756a1a1be5db7b10426e/backend/scripts/migrate-its-schema.sql) before starting the current version. Leave `ITS_DEMO_SEED` unset or false to preserve existing records. A fresh database or a database already on the current schema can start directly.
+Flyway tạo schema cho DB trống. Với DB hiện có, hãy sao lưu và thử trên bản sao. Sau khi xác nhận schema tương thích với V1, đặt `DB_BASELINE_EXISTING_SCHEMA=true` và tắt seed cho lần khởi động đầu tiên. Kiểm tra ứng dụng, đối chiếu dữ liệu rồi tắt biến baseline.
 
 Historical payment adjustments remain in transaction history and are excluded from ride revenue. Review the upgraded records and start the backend against the copy before rolling out the upgrade.
+
+## Integration tests
+
+Chạy `.\mvnw.cmd test` với `ITS_TEST_DB_URL`, `ITS_TEST_DB_USERNAME`, `ITS_TEST_DB_PASSWORD` và `ITS_TEST_DB_DRIVER` trỏ vào DB dùng một lần. Các test tạo và xóa schema tại địa chỉ kiểm thử này.
