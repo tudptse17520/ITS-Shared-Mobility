@@ -1,10 +1,14 @@
 package vn.edu.ut.its.repository;
 
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.ut.its.constant.Role;
 import vn.edu.ut.its.constant.UserStatus;
@@ -20,6 +24,12 @@ import java.util.Optional;
  */
 @Repository
 public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificationExecutor<User> {
+
+    boolean existsByRole(Role role);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select account from User account where account.id = :id")
+    Optional<User> findByIdForUpdate(@Param("id") Long id);
 
     /**
      * Find a user by their username.

@@ -2,7 +2,6 @@ package vn.edu.ut.its.mobility.network
 
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Converter
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -41,28 +40,26 @@ object RetrofitClient {
         }
     }
 
-    private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BODY
-    }
-
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val original = chain.request()
+            val requestToken = authToken
             val builder = original.newBuilder()
-            authToken?.let { token ->
+            requestToken?.let { token ->
                 builder.addHeader("Authorization", "Bearer $token")
             }
             val response = chain.proceed(builder.build())
             val path = original.url.encodedPath
-            if (response.code == 401 && !path.endsWith("/auth/login") && !path.endsWith("/auth/register")) {
+            if (response.code == 401 && requestToken != null && requestToken == authToken
+                && !path.endsWith("/auth/login") && !path.endsWith("/auth/register")
+            ) {
                 onUnauthorized?.invoke()
             }
             response
         }
-        .addInterceptor(loggingInterceptor)
         .build()
 
     val api: ItsApiService by lazy {

@@ -25,6 +25,8 @@ public interface SharedMobilityService {
 
     RideSessionResponseDTO getActiveRideForCurrentUser(Long userId);
 
+    MobilityStateResponseDTO getCurrentMobilityState();
+
     List<RideSessionResponseDTO> getRideHistory(Long userId);
 
     int releaseExpiredReservations();

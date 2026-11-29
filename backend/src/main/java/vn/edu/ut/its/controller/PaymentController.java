@@ -127,7 +127,7 @@ public class PaymentController {
 
     @GetMapping("/vnpay-return")
     @PreAuthorize("permitAll()")
-    public ResponseEntity<String> processVnpayReturn(HttpServletRequest request) {
-        return paymentService.processVnpayReturn(request);
+    public ResponseEntity<String> processVnpayReturn() {
+        return paymentService.processVnpayReturn();
     }
 }

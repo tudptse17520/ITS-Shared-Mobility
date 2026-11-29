@@ -72,5 +72,5 @@ public interface PaymentService {
      */
     ResponseEntity<String> processVnpayIpn(HttpServletRequest request);
 
-    ResponseEntity<String> processVnpayReturn(HttpServletRequest request);
+    ResponseEntity<String> processVnpayReturn();
 }

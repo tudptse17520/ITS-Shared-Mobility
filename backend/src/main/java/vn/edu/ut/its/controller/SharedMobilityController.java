@@ -30,6 +30,7 @@ public class SharedMobilityController {
     }
 
     @Operation(summary = "Danh sách toàn bộ đội xe")
+    @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/vehicles")
     public ResponseEntity<List<FleetVehicleResponseDTO>> getAllFleetVehicles() {
         return ResponseEntity.ok(sharedMobilityService.getAllFleetVehicles());
@@ -86,6 +87,12 @@ public class SharedMobilityController {
     @GetMapping("/rides/active")
     public ResponseEntity<RideSessionResponseDTO> getActiveRide(@RequestParam(required = false) Long userId) {
         return ResponseEntity.ok(sharedMobilityService.getActiveRideForCurrentUser(userId));
+    }
+
+    @Operation(summary = "Khôi phục lượt giữ xe, chuyến đang chạy và chuyến chờ thanh toán của tài khoản")
+    @GetMapping("/state")
+    public ResponseEntity<MobilityStateResponseDTO> getCurrentMobilityState() {
+        return ResponseEntity.ok(sharedMobilityService.getCurrentMobilityState());
     }
 
     @Operation(summary = "Lịch sử chuyến đi của người dùng")

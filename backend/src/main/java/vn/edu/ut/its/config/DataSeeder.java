@@ -2,6 +2,7 @@ package vn.edu.ut.its.config;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -42,25 +43,20 @@ public class DataSeeder implements CommandLineRunner {
     private final VehicleTelemetryLogRepository telemetryLogRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @Value("${its.demo.password}")
+    private String demoPassword;
+
     @Override
     @Transactional
     public void run(String... args) {
-        log.info("=== BẮT ĐẦU CHẠY DATABASE SEEDER (ITS-Shared-Mobility) ===");
-
-        // Delete strictly from leaf/child tables to root/parent tables to satisfy SQL Server FKs.
-        telemetryLogRepository.deleteAllInBatch();
-        feedbackRepository.deleteAllInBatch();
-        paymentRepository.deleteAllInBatch();
-        sessionRepository.deleteAllInBatch();
-        bookingRepository.deleteAllInBatch();
-        vehicleRepository.deleteAllInBatch();
-        stationDockRepository.deleteAllInBatch();
-        stationZoneRepository.deleteAllInBatch();
-        stationRepository.deleteAllInBatch();
-        pricingPolicyRepository.hardDeleteAllInBatch();
-        vehicleTypeRepository.deleteAllInBatch();
-        userRepository.deleteAllInBatch();
-        systemConfigRepository.deleteAllInBatch();
+        if (userRepository.count() != 0 || stationRepository.count() != 0
+                || vehicleTypeRepository.count() != 0 || systemConfigRepository.count() != 0) {
+            log.info("Bỏ qua tạo dữ liệu demo vì cơ sở dữ liệu ITS đã có dữ liệu.");
+            return;
+        }
+        if (demoPassword.isBlank() || demoPassword.length() < 12) {
+            throw new IllegalStateException("Đặt ITS_DEMO_PASSWORD dài ít nhất 12 ký tự để tạo dữ liệu demo.");
+        }
 
         List<User> users = seedUsers();
         List<VehicleType> vehicleTypes = seedVehicleTypesAndPricing();
@@ -83,7 +79,7 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private List<User> seedUsers() {
-        String defaultPassword = passwordEncoder.encode("password");
+        String defaultPassword = passwordEncoder.encode(demoPassword);
         List<User> users = List.of(
                 User.builder().username("admin").password(defaultPassword).fullName("Nguyễn Trần Quản Trị").phoneNumber("0901234567").role(Role.ADMIN).status(UserStatus.ACTIVE).build(),
                 User.builder().username("user").password(defaultPassword).fullName("Trần Khách Thuê").phoneNumber("0934567890").role(Role.USER).status(UserStatus.ACTIVE).build(),

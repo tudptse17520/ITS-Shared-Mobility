@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -18,6 +19,18 @@ fun resolveConfig(key: String, defaultValue: String = ""): String {
     val localProp = localProps.getProperty(key)?.takeIf { it.isNotBlank() }
     val envProp = System.getenv(key)?.takeIf { it.isNotBlank() }
     return gradleProp ?: localProp ?: envProp ?: defaultValue
+}
+
+val releaseSigningVariables = listOf(
+    "ITS_RELEASE_STORE_FILE",
+    "ITS_RELEASE_STORE_PASSWORD",
+    "ITS_RELEASE_KEY_ALIAS",
+    "ITS_RELEASE_KEY_PASSWORD",
+)
+val releaseSigning = releaseSigningVariables.associateWith { providers.environmentVariable(it).orNull }
+val hasReleaseSigning = releaseSigning.values.any { !it.isNullOrBlank() }
+require(!hasReleaseSigning || releaseSigning.values.all { !it.isNullOrBlank() }) {
+    "Set all ITS_RELEASE_* signing variables together or leave them unset to build an unsigned APK."
 }
 
 android {
@@ -41,10 +54,37 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "VIETMAP_API_KEY", "\"$vietmapKey\"")
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        manifestPlaceholders["allowCleartextTraffic"] = "false"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("itsRelease") {
+                storeFile = rootProject.file(releaseSigning.getValue("ITS_RELEASE_STORE_FILE")!!)
+                require(storeFile?.isFile == true) { "ITS_RELEASE_STORE_FILE must point to an existing keystore." }
+                storePassword = releaseSigning.getValue("ITS_RELEASE_STORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("ITS_RELEASE_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("ITS_RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["allowCleartextTraffic"] = "true"
+        }
         release {
+            signingConfig = signingConfigs.findByName("itsRelease")
+            val apiBaseUrl = resolveConfig(
+                "RELEASE_API_BASE_URL",
+                "https://its-shared-mobility-api.onrender.com/api/v1/"
+            )
+            val apiUri = URI(apiBaseUrl)
+            require(apiUri.scheme == "https" && !apiUri.host.isNullOrBlank()
+                && apiUri.userInfo == null && apiUri.query == null && apiUri.fragment == null
+                && apiBaseUrl.endsWith("/")
+            ) { "RELEASE_API_BASE_URL must be an HTTPS API base URL ending in /." }
+            buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -82,7 +122,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.navigation:navigation-compose:2.8.1")
 
     // Google Maps SDK & Maps Compose (kết hợp TileOverlay VietMap / OSM)
     implementation("com.google.android.gms:play-services-maps:19.0.0")
@@ -92,7 +131,6 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

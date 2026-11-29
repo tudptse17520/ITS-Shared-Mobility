@@ -2,10 +2,11 @@ package vn.edu.ut.its.service;
 
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -13,82 +14,95 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @Component
 public class SseEmitterManager {
 
-    // Map stationId to a list of SSE clients
-    private final Map<Long, CopyOnWriteArrayList<SseEmitter>> clients = new ConcurrentHashMap<>();
+    private record Channel(String eventName, Long stationId) {
+    }
+
+    private static final Channel GLOBAL_AVAILABILITY = new Channel("dock-availability", null);
+    private static final Channel FLEET_TELEMETRY = new Channel("fleet-telemetry", null);
+    private final Map<Channel, CopyOnWriteArrayList<SseEmitter>> clients = new ConcurrentHashMap<>();
 
     public SseEmitter subscribe(Long stationId) {
+        var channel = stationId == null ? GLOBAL_AVAILABILITY : new Channel("dock-availability", stationId);
+        return subscribeToChannel(channel);
+    }
+
+    public SseEmitter subscribeToFleet() {
+        return subscribeToChannel(FLEET_TELEMETRY);
+    }
+
+    private SseEmitter subscribeToChannel(Channel key) {
         SseEmitter emitter = new SseEmitter(600000L); // 10 minutes timeout
 
-        Long key = stationId != null ? stationId : -1L; // -1L for global
-        clients.computeIfAbsent(key, k -> new CopyOnWriteArrayList<>()).add(emitter);
+        clients.compute(key, (ignored, existing) -> {
+            var subscribers = existing != null ? existing : new CopyOnWriteArrayList<SseEmitter>();
+            subscribers.add(emitter);
+            return subscribers;
+        });
 
         emitter.onCompletion(() -> removeEmitter(key, emitter));
         emitter.onTimeout(() -> removeEmitter(key, emitter));
         emitter.onError(e -> removeEmitter(key, emitter));
 
+        try {
+            emitter.send(SseEmitter.event().comment("connected"));
+        } catch (IOException ex) {
+            removeEmitter(key, emitter);
+            emitter.completeWithError(ex);
+        }
         return emitter;
     }
 
-    private void removeEmitter(Long stationId, SseEmitter emitter) {
-        CopyOnWriteArrayList<SseEmitter> list = clients.get(stationId);
-        if (list != null) {
+    private void removeEmitter(Channel channel, SseEmitter emitter) {
+        clients.computeIfPresent(channel, (ignored, list) -> {
             list.remove(emitter);
-            if (list.isEmpty()) {
-                clients.remove(stationId);
-            }
-        }
+            return list.isEmpty() ? null : list;
+        });
     }
 
     public void broadcastToStation(Long stationId, Object eventData) {
-        broadcastToKey("dock-availability", stationId, eventData);
-        broadcastToKey("dock-availability", -1L, eventData);
+        if (stationId != null) {
+            broadcastToChannel(new Channel("dock-availability", stationId), eventData);
+        }
+        broadcastToChannel(GLOBAL_AVAILABILITY, eventData);
     }
 
     public void broadcastFleetEvent(Object eventData) {
-        broadcastToKey("fleet-telemetry", -1L, eventData);
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            broadcastToChannel(FLEET_TELEMETRY, eventData);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                broadcastToChannel(FLEET_TELEMETRY, eventData);
+            }
+        });
     }
 
     @Scheduled(fixedRate = 25000)
     public void sendHeartbeat() {
-        for (Map.Entry<Long, CopyOnWriteArrayList<SseEmitter>> entry : clients.entrySet()) {
-            CopyOnWriteArrayList<SseEmitter> list = entry.getValue();
-            if (list == null || list.isEmpty()) {
-                clients.remove(entry.getKey());
-                continue;
-            }
-            List<SseEmitter> deadEmitters = new ArrayList<>();
+        clients.forEach((key, list) -> {
             for (SseEmitter emitter : list) {
                 try {
                     emitter.send(SseEmitter.event().comment("keepalive"));
                 } catch (Exception e) {
-                    deadEmitters.add(emitter);
+                    removeEmitter(key, emitter);
                 }
             }
-            if (!deadEmitters.isEmpty()) {
-                list.removeAll(deadEmitters);
-                if (list.isEmpty()) {
-                    clients.remove(entry.getKey());
-                }
-            }
-        }
+        });
     }
 
-    private void broadcastToKey(String eventName, Long key, Object eventData) {
+    private void broadcastToChannel(Channel key, Object eventData) {
         CopyOnWriteArrayList<SseEmitter> list = clients.get(key);
         if (list != null && !list.isEmpty()) {
-            List<SseEmitter> deadEmitters = new ArrayList<>();
             for (SseEmitter emitter : list) {
                 try {
                     emitter.send(SseEmitter.event()
-                            .name(eventName)
+                            .name(key.eventName())
                             .data(eventData));
                 } catch (Exception e) {
-                    deadEmitters.add(emitter);
+                    removeEmitter(key, emitter);
                 }
-            }
-            list.removeAll(deadEmitters);
-            if (list.isEmpty()) {
-                clients.remove(key);
             }
         }
     }

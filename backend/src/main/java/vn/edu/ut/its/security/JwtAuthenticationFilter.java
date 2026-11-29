@@ -42,11 +42,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             jwt = authHeader.substring(7);
-        } else if (isSseEndpoint(request)) {
-            String queryToken = request.getParameter("token");
-            if (queryToken != null && !queryToken.isBlank()) {
-                jwt = queryToken.trim();
-            }
         }
 
         if (jwt == null) {
@@ -82,8 +77,4 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private boolean isSseEndpoint(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        return uri != null && (uri.endsWith("/stream") || uri.endsWith("/availability-stream"));
-    }
 }

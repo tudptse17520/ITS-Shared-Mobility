@@ -94,10 +94,16 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
     @Override
     @Transactional(readOnly = true)
     public List<FleetVehicleResponseDTO> getNearbyVehicles(Double lat, Double lng, Double radiusKm, Long vehicleTypeId, Boolean onlyAvailable) {
+        validateCoordinates(lat, lng);
+        if (radiusKm != null && (!Double.isFinite(radiusKm) || radiusKm <= 0)) {
+            throw new BusinessRuleViolationException("Bán kính tìm kiếm phải lớn hơn 0.");
+        }
         double userLat = lat != null ? lat : 10.8045;
         double userLng = lng != null ? lng : 106.7166;
         double maxRadiusKm = (radiusKm != null && radiusKm > 0) ? radiusKm : runtimeConfigProvider.getDefaultSearchRadiusKm();
         boolean filterAvailable = Boolean.TRUE.equals(onlyAvailable);
+        boolean fleetOperator = SecurityUtils.getAuthenticatedUser(userRepository)
+                .map(SecurityUtils::isAdmin).orElse(false);
 
         Map<Long, String> stationNames = stationRepository.findAll().stream()
                 .collect(Collectors.toMap(Station::getId, Station::getStationName, (a, b) -> a));
@@ -105,6 +111,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
         return vehicleRepository.findByVehicleCodeIsNotNull().stream()
                 .filter(v -> v.getLatitude() != null && v.getLongitude() != null)
+                .filter(v -> fleetOperator || !"IN_USE".equalsIgnoreCase(v.getFleetStatus()))
                 .filter(v -> vehicleTypeId == null || (v.getVehicleType() != null && vehicleTypeId.equals(v.getVehicleType().getId())))
                 .filter(v -> !filterAvailable || "AVAILABLE".equalsIgnoreCase(v.getFleetStatus()))
                 .map(v -> {
@@ -121,7 +128,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
      */
     @Override
     public BookingResponseDTO reserveVehicle(ReserveVehicleRequestDTO request) {
-        User user = resolveUser(request.getUserId());
+        User user = lockRider(request.getUserId());
 
         // Khóa dòng dữ liệu xe (SELECT ... WITH (UPDLOCK, ROWLOCK) trong SQL Server)
         Vehicle vehicle = vehicleRepository.findByIdForUpdate(request.getVehicleId())
@@ -129,6 +136,10 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
         LocalDateTime now = LocalDateTime.now();
         releaseIfExpiredLocked(vehicle, now);
+
+        if (findActiveReservation(user.getId(), now).isPresent()) {
+            throw new ConflictException("Bạn đã có xe đang giữ. Hãy hủy lượt giữ hiện tại trước khi chọn xe khác.");
+        }
 
         if (!"AVAILABLE".equalsIgnoreCase(vehicle.getFleetStatus())) {
             throw new ConflictException("Phương tiện " + vehicle.getVehicleCode()
@@ -179,7 +190,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             throw new BusinessRuleViolationException("Phương tiện không ở trạng thái đặt giữ (RESERVED).");
         }
 
-        Booking activeBooking = bookingRepository.findFirstByVehicleIdAndStatusOrderByIdDesc(vehicleId, BookingStatus.CONFIRMED)
+        Booking activeBooking = bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicleId, BookingStatus.CONFIRMED)
                 .orElse(null);
         if (activeBooking != null) {
             SecurityUtils.assertAdminOrOwner(
@@ -188,9 +199,6 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                     "Bạn không có quyền hủy lượt đặt giữ xe của người dùng khác.");
             activeBooking.setStatus(BookingStatus.CANCELLED);
             bookingRepository.save(activeBooking);
-            if (activeBooking.getStationDock() != null) {
-                dockAvailabilityService.updateDockStatus(activeBooking.getStationDock().getId(), StationDockStatus.AVAILABLE);
-            }
         } else {
             SecurityUtils.getAuthenticatedUser(userRepository).ifPresent(caller -> {
                 if (!SecurityUtils.isAdmin(caller)) {
@@ -206,7 +214,8 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
     @Override
     public RideSessionResponseDTO startRide(StartRideRequestDTO request) {
-        User user = resolveUser(request.getUserId());
+        validateCoordinates(request.getLatitude(), request.getLongitude());
+        User user = lockRider(request.getUserId());
 
         Vehicle vehicle;
         if (request.getVehicleId() != null) {
@@ -237,7 +246,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
         Booking matchedBooking = null;
         if ("RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())) {
-            matchedBooking = bookingRepository.findFirstByVehicleIdAndStatusOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
+            matchedBooking = bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
                     .orElse(null);
             if (matchedBooking != null && !matchedBooking.getUser().getId().equals(user.getId())) {
                 throw new ConflictException("Phương tiện " + vehicle.getVehicleCode() + " đang được người dùng khác đặt giữ.");
@@ -245,9 +254,6 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             if (matchedBooking != null) {
                 matchedBooking.setStatus(BookingStatus.USED);
                 bookingRepository.save(matchedBooking);
-                if (matchedBooking.getStationDock() != null) {
-                    dockAvailabilityService.updateDockStatus(matchedBooking.getStationDock().getId(), StationDockStatus.AVAILABLE);
-                }
             }
         } else if (!"AVAILABLE".equalsIgnoreCase(vehicle.getFleetStatus())) {
             throw new ConflictException("Phương tiện " + vehicle.getVehicleCode() + " hiện không khả dụng (" + vehicle.getFleetStatus() + ").");
@@ -258,10 +264,10 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             throw new BusinessRuleViolationException("Dung lượng pin quá thấp (" + vehicle.getBatteryLevel() + "%), không thể mở khóa.");
         }
 
-        double startLat = request.getLatitude() != null ? request.getLatitude()
-                : (vehicle.getLatitude() != null ? vehicle.getLatitude() : 10.8045);
-        double startLng = request.getLongitude() != null ? request.getLongitude()
-                : (vehicle.getLongitude() != null ? vehicle.getLongitude() : 106.7166);
+        double startLat = vehicle.getLatitude() != null ? vehicle.getLatitude()
+                : (request.getLatitude() != null ? request.getLatitude() : 10.8045);
+        double startLng = vehicle.getLongitude() != null ? vehicle.getLongitude()
+                : (request.getLongitude() != null ? request.getLongitude() : 106.7166);
 
         vehicle.setFleetStatus("IN_USE");
         vehicle.setLockStatus("UNLOCKED");
@@ -269,7 +275,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         vehicle.setLongitude(startLng);
         vehicleRepository.save(vehicle);
 
-        String sessionCode = "RIDE-" + vehicle.getVehicleCode() + "-" + (System.currentTimeMillis() % 100000);
+        String sessionCode = "RIDE-" + UUID.randomUUID();
 
         RideSession session = RideSession.builder()
                 .sessionCode(sessionCode)
@@ -305,7 +311,11 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
     @Override
     public RideSessionResponseDTO endRide(Long sessionId, EndRideRequestDTO request) {
-        RideSession session = rideSessionRepository.findById(sessionId)
+        Long vehicleId = rideSessionRepository.findVehicleId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến đi với ID: " + sessionId));
+        Vehicle vehicle = vehicleRepository.findByIdForUpdate(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện của chuyến đi."));
+        RideSession session = rideSessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến đi với ID: " + sessionId));
 
         SecurityUtils.assertAdminOrOwner(
@@ -317,9 +327,9 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             return mapToRideSessionDTO(session);
         }
 
-        Vehicle vehicle = vehicleRepository.findByIdForUpdate(session.getVehicle().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện của chuyến đi."));
-
+        if (request != null) {
+            validateCoordinates(request.getEndLatitude(), request.getEndLongitude());
+        }
         LocalDateTime now = LocalDateTime.now();
         double endLat = (request != null && request.getEndLatitude() != null) ? request.getEndLatitude()
                 : (vehicle.getLatitude() != null ? vehicle.getLatitude() : 10.8045);
@@ -401,6 +411,27 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
     @Override
     @Transactional(readOnly = true)
+    public MobilityStateResponseDTO getCurrentMobilityState() {
+        Long userId = resolveUser(null).getId();
+        var reservation = findActiveReservation(userId, LocalDateTime.now())
+                .map(booking -> new MobilityStateResponseDTO.Reservation(
+                        booking.getVehicle().getId(),
+                        booking.getExpiredAt().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()))
+                .orElse(null);
+        var activeRide = rideSessionRepository
+                .findFirstByUser_IdAndStatusAndEndedAtIsNullOrderByStartedAtDesc(userId, RideSessionStatus.IN_PROGRESS)
+                .map(this::mapToRideSessionDTO)
+                .orElse(null);
+        var awaitingPayment = rideSessionRepository
+                .findFirstByUser_IdAndStatusAndEndedAtIsNotNullOrderByEndedAtDesc(userId, RideSessionStatus.IN_PROGRESS)
+                .map(this::mapToRideSessionDTO)
+                .filter(ride -> !Boolean.TRUE.equals(ride.getPaid()))
+                .orElse(null);
+        return new MobilityStateResponseDTO(reservation, activeRide, awaitingPayment);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<RideSessionResponseDTO> getRideHistory(Long userId) {
         User user = resolveUser(userId);
         return rideSessionRepository.findByUser_IdOrderByStartedAtDesc(user.getId()).stream()
@@ -412,21 +443,23 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
     @Scheduled(fixedDelay = 30000)
     public int releaseExpiredReservations() {
         LocalDateTime now = LocalDateTime.now();
-        List<Booking> expired = bookingRepository.findByStatusAndExpiredAtBefore(BookingStatus.CONFIRMED, now);
+        List<BookingStatus> expirable = List.of(BookingStatus.PENDING, BookingStatus.CONFIRMED);
+        List<Long> expired = bookingRepository.findExpiredBookingIds(expirable, now);
         int released = 0;
-        for (Booking booking : expired) {
+        for (Long bookingId : expired) {
+            Vehicle vehicle = bookingRepository.findVehicleId(bookingId)
+                    .flatMap(vehicleRepository::findByIdForUpdate).orElse(null);
+            Booking booking = bookingRepository.findByIdForUpdate(bookingId).orElse(null);
+            if (vehicle == null || booking == null || !expirable.contains(booking.getStatus())
+                    || booking.getExpiredAt() == null || booking.getExpiredAt().isAfter(now)) {
+                continue;
+            }
             booking.setStatus(BookingStatus.EXPIRED);
-            bookingRepository.save(booking);
             if (booking.getStationDock() != null) {
                 dockAvailabilityService.updateDockStatus(booking.getStationDock().getId(), StationDockStatus.AVAILABLE);
-            }
-            if (booking.getVehicle() != null) {
-                Vehicle v = vehicleRepository.findByIdForUpdate(booking.getVehicle().getId()).orElse(null);
-                if (v != null && "RESERVED".equalsIgnoreCase(v.getFleetStatus())) {
-                    v.setFleetStatus("AVAILABLE");
-                    vehicleRepository.save(v);
-                    broadcastFleetSnapshot(v, null);
-                }
+            } else if ("RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())) {
+                vehicle.setFleetStatus("AVAILABLE");
+                broadcastFleetSnapshot(vehicle, null);
             }
             released++;
         }
@@ -437,14 +470,11 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         if (!"RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())) {
             return;
         }
-        bookingRepository.findFirstByVehicleIdAndStatusOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
+        bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
                 .ifPresent(active -> {
-                    if (active.getExpiredAt() != null && active.getExpiredAt().isBefore(now)) {
+                    if (active.getExpiredAt() != null && !active.getExpiredAt().isAfter(now)) {
                         active.setStatus(BookingStatus.EXPIRED);
                         bookingRepository.save(active);
-                        if (active.getStationDock() != null) {
-                            dockAvailabilityService.updateDockStatus(active.getStationDock().getId(), StationDockStatus.AVAILABLE);
-                        }
                         vehicle.setFleetStatus("AVAILABLE");
                         vehicleRepository.save(vehicle);
                         broadcastFleetSnapshot(vehicle, null);
@@ -454,6 +484,17 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
 
     private User resolveUser(Long explicitUserId) {
         return SecurityUtils.resolveAuthorizedUser(explicitUserId, userRepository);
+    }
+
+    private User lockRider(Long requestedUserId) {
+        Long userId = resolveUser(requestedUserId).getId();
+        return userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khách thuê."));
+    }
+
+    private Optional<Booking> findActiveReservation(Long userId, LocalDateTime now) {
+        return bookingRepository.findFirstByUserIdAndStatusAndStationDockIsNullAndExpiredAtAfterOrderByIdDesc(
+                userId, BookingStatus.CONFIRMED, now);
     }
 
     private BigDecimal calculateRideFee(Vehicle vehicle, LocalDateTime startedAt, LocalDateTime endedAt, Double distanceKm) {
@@ -497,14 +538,29 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
     }
 
     private Long findNearestStationId(double lat, double lng, Long preferredStationId) {
-        if (preferredStationId != null && stationRepository.existsById(preferredStationId)) {
-            return preferredStationId;
+        if (preferredStationId != null) {
+            var station = stationRepository.findById(preferredStationId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trạm trả xe."));
+            if (station.getStatus() != StationStatus.ACTIVE) {
+                throw new BusinessRuleViolationException("Trạm đã chọn hiện không hoạt động.");
+            }
+            return station.getId();
         }
         return stationRepository.findAll().stream()
-                .filter(b -> b.getLatitude() != null && b.getLongitude() != null)
+                .filter(b -> b.getStatus() == StationStatus.ACTIVE && b.getLatitude() != null && b.getLongitude() != null)
                 .min(Comparator.comparingDouble(b -> GeoUtils.haversineKm(lat, lng, b.getLatitude(), b.getLongitude())))
                 .map(Station::getId)
                 .orElse(null);
+    }
+
+    private void validateCoordinates(Double lat, Double lng) {
+        if (lat == null && lng == null) {
+            return;
+        }
+        if (lat == null || lng == null || !Double.isFinite(lat) || !Double.isFinite(lng)
+                || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+            throw new BusinessRuleViolationException("Cần cung cấp cặp vĩ độ và kinh độ hợp lệ.");
+        }
     }
 
     private FleetVehicleResponseDTO mapToFleetVehicleDTO(
@@ -561,13 +617,13 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                 .vehicleTypeName(v != null && v.getVehicleType() != null ? v.getVehicleType().getTypeName() : null)
                 .startLatitude(s.getStartLatitude())
                 .startLongitude(s.getStartLongitude())
-                .currentLatitude(v != null ? v.getLatitude() : null)
-                .currentLongitude(v != null ? v.getLongitude() : null)
+                .currentLatitude(s.getEndedAt() != null ? s.getEndLatitude() : v != null ? v.getLatitude() : null)
+                .currentLongitude(s.getEndedAt() != null ? s.getEndLongitude() : v != null ? v.getLongitude() : null)
                 .endLatitude(s.getEndLatitude())
                 .endLongitude(s.getEndLongitude())
                 .distanceKm(s.getDistanceKm() != null ? s.getDistanceKm() : 0.0)
-                .currentBatteryLevel(v != null ? v.getBatteryLevel() : null)
-                .lockStatus(v != null ? v.getLockStatus() : null)
+                .currentBatteryLevel(s.getEndedAt() != null ? s.getEndBatteryLevel() : v != null ? v.getBatteryLevel() : null)
+                .lockStatus(s.getEndedAt() != null ? "LOCKED" : v != null ? v.getLockStatus() : null)
                 .startTime(s.getStartedAt().format(DATE_FORMAT))
                 .endTime(s.getEndedAt() != null ? s.getEndedAt().format(DATE_FORMAT) : null)
                 .durationMinutes(durationMinutes)

@@ -59,11 +59,11 @@ public class BookingServiceImpl implements BookingService {
         User user = resolveUser(null);
 
         // 2. Validate Vehicle
-        Vehicle vehicle = vehicleRepository.findById(request.getVehicleId())
+        Vehicle vehicle = vehicleRepository.findByIdForUpdate(request.getVehicleId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện với ID: " + request.getVehicleId()));
 
         // 3. Validate Station Dock
-        StationDock dock = stationDockRepository.findById(request.getStationDockId())
+        StationDock dock = stationDockRepository.findByIdForUpdate(request.getStationDockId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy vị trí dock trạm với ID: " + request.getStationDockId()));
 
         // Check dock availability
@@ -75,8 +75,8 @@ public class BookingServiceImpl implements BookingService {
         LocalDateTime plannedStartAt = parseDateTime(request.getPlannedStartAt(), "Thời điểm bắt đầu dự kiến");
         LocalDateTime plannedEndAt = parseDateTime(request.getPlannedEndAt(), "Thời điểm kết thúc dự kiến");
 
-        if (plannedEndAt.isBefore(plannedStartAt)) {
-            throw new BusinessRuleViolationException("Thời điểm kết thúc dự kiến không được trước thời điểm bắt đầu dự kiến.");
+        if (!plannedEndAt.isAfter(plannedStartAt) || !plannedEndAt.isAfter(LocalDateTime.now())) {
+            throw new BusinessRuleViolationException("Thời điểm kết thúc phải sau thời điểm bắt đầu và chưa trôi qua.");
         }
 
         // 5. Build and save Booking
@@ -84,6 +84,8 @@ public class BookingServiceImpl implements BookingService {
                 .user(user)
                 .vehicle(vehicle)
                 .stationDock(dock)
+                .createdAt(LocalDateTime.now())
+                .expiredAt(plannedEndAt)
                 .plannedStartAt(plannedStartAt)
                 .plannedEndAt(plannedEndAt)
                 .status(BookingStatus.PENDING)
@@ -126,8 +128,7 @@ public class BookingServiceImpl implements BookingService {
 
     @Override
     public void cancelBooking(Long bookingId) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt chỗ với ID: " + bookingId));
+        Booking booking = findBookingForUpdate(bookingId);
 
         SecurityUtils.assertAdminOrOwner(
                 booking.getUser() != null ? booking.getUser().getId() : null,
@@ -143,14 +144,24 @@ public class BookingServiceImpl implements BookingService {
 
         if (booking.getStationDock() != null) {
             dockAvailabilityService.updateDockStatus(booking.getStationDock().getId(), StationDockStatus.AVAILABLE);
+        } else {
+            releaseReservedVehicleIfNeeded(booking.getVehicle());
         }
-        releaseReservedVehicleIfNeeded(booking.getVehicle());
     }
 
     @Override
     public BookingListResponseDTO updateBookingStatus(Long bookingId, BookingStatus status) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt chỗ với ID: " + bookingId));
+        Booking booking = findBookingForUpdate(bookingId);
+        BookingStatus previous = booking.getStatus();
+        if (previous == status) {
+            return mapToBookingListResponseDTO(booking, loadStationNameMap());
+        }
+        boolean active = previous == BookingStatus.PENDING || previous == BookingStatus.CONFIRMED;
+        boolean ending = status == BookingStatus.CANCELLED || status == BookingStatus.EXPIRED;
+        if ((!active || !ending) && !(previous == BookingStatus.PENDING && status == BookingStatus.CONFIRMED
+                && (booking.getExpiredAt() == null || booking.getExpiredAt().isAfter(LocalDateTime.now())))) {
+            throw new BusinessRuleViolationException("Không thể chuyển lượt giữ xe từ " + previous + " sang " + status + ".");
+        }
 
         booking.setStatus(status);
         Booking saved = bookingRepository.save(booking);
@@ -158,13 +169,10 @@ public class BookingServiceImpl implements BookingService {
         if (booking.getStationDock() != null) {
             if (status == BookingStatus.CANCELLED || status == BookingStatus.EXPIRED) {
                 dockAvailabilityService.updateDockStatus(booking.getStationDock().getId(), StationDockStatus.AVAILABLE);
-            } else if (status == BookingStatus.USED) {
-                dockAvailabilityService.updateDockStatus(booking.getStationDock().getId(), StationDockStatus.OCCUPIED);
             } else {
                 dockAvailabilityService.updateDockStatus(booking.getStationDock().getId(), StationDockStatus.RESERVED);
             }
-        }
-        if (status == BookingStatus.CANCELLED || status == BookingStatus.EXPIRED) {
+        } else if (ending) {
             releaseReservedVehicleIfNeeded(saved.getVehicle());
         }
 
@@ -173,8 +181,7 @@ public class BookingServiceImpl implements BookingService {
 
     @Override
     public void deleteBooking(Long bookingId) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt chỗ với ID: " + bookingId));
+        Booking booking = findBookingForUpdate(bookingId);
 
         Long dockId = booking.getStationDock() != null ? booking.getStationDock().getId() : null;
         boolean wasReserved = booking.getStationDock() != null
@@ -189,7 +196,16 @@ public class BookingServiceImpl implements BookingService {
 
         if (dockId != null && wasReserved) {
             dockAvailabilityService.updateDockStatus(dockId, StationDockStatus.AVAILABLE);
+        } else if (dockId == null) {
+            releaseReservedVehicleIfNeeded(booking.getVehicle());
         }
+    }
+
+    private Booking findBookingForUpdate(Long bookingId) {
+        bookingRepository.findVehicleId(bookingId).flatMap(vehicleRepository::findByIdForUpdate)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt chỗ với ID: " + bookingId));
+        return bookingRepository.findByIdForUpdate(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đặt chỗ với ID: " + bookingId));
     }
 
     private Map<Long, String> loadStationNameMap() {
@@ -202,7 +218,7 @@ public class BookingServiceImpl implements BookingService {
             return;
         }
         boolean hasActiveHold = bookingRepository
-                .findFirstByVehicleIdAndStatusOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
+                .findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
                 .isPresent();
         if (!hasActiveHold) {
             vehicle.setFleetStatus("AVAILABLE");

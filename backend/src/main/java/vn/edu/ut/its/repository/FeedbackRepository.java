@@ -16,6 +16,8 @@ import vn.edu.ut.its.entity.Feedback;
 @Repository
 public interface FeedbackRepository extends JpaRepository<Feedback, Long>, JpaSpecificationExecutor<Feedback> {
 
+    long countByStatusNot(FeedbackStatus status);
+
     default Page<Feedback> findAllByFilters(IssueType issueType, FeedbackStatus status, Pageable pageable) {
         Specification<Feedback> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();

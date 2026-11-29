@@ -15,25 +15,23 @@ import {
   WrenchIcon,
 } from "@phosphor-icons/react/ssr";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion, useSpring, useTransform } from "framer-motion";
 import { PageContainer } from "@/components/common/page-container";
 import { PageHeader } from "@/components/common/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
 import { VietMapLeaflet } from "@/features/fleet-map/components/vietmap-leaflet";
+import { useFleetTelemetry } from "@/features/fleet-map/hooks/use-fleet-telemetry";
 import { AdminDashboardCharts } from "@/features/reports/components/admin-dashboard-charts";
 import { AdminSystemActivity } from "@/features/reports/components/admin-system-activity";
 import { useDashboardReport } from "@/features/reports/hooks/use-report";
 import { useSessionsList } from "@/features/ride-sessions/hooks/use-ride-sessions";
 import { RideSessionStatusBadge } from "@/features/ride-sessions/components/ride-session-table";
 import { useAllBookings } from "@/features/bookings/hooks/use-bookings";
-import { useFeedbacks } from "@/features/feedbacks/hooks/use-feedbacks";
 import { SessionStatus } from "@/constants/session-status";
-import { getCookie } from "@/utils/storage";
 import { mobilityService, type FleetVehicleItem } from "@/services/mobility.service";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
 const emptyVehicles: FleetVehicleItem[] = [];
 
 function MetricNumber({ value }: { value: number | undefined }) {
@@ -60,62 +58,52 @@ function formatShortDateTime(value?: string | null): string {
 export default function AdminDashboardPage() {
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const refreshQueue = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const selectVehicle = useCallback((vehicle: FleetVehicleItem) => setSelectedId(vehicle.id), []);
+  const refreshLiveQueries = useCallback(() => {
+    if (refreshQueue.current) return;
+    refreshQueue.current = setTimeout(() => {
+      refreshQueue.current = undefined;
+      for (const key of ["fleet-vehicles", "fleet-stations", "sessions", "bookings", "reports"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }, 800);
+  }, [queryClient]);
+  const isLive = useFleetTelemetry(refreshLiveQueries);
+  useEffect(() => () => {
+    clearTimeout(refreshQueue.current);
+    refreshQueue.current = undefined;
+  }, []);
 
   const { data: vehicles, isError: vehiclesFailed } = useQuery({
     queryKey: ["fleet-vehicles"],
     queryFn: mobilityService.getAllVehicles,
-    refetchInterval: 5000,
+    refetchInterval: isLive ? 30000 : 5000,
   });
   const { data: stations, isError: stationsFailed } = useQuery({
     queryKey: ["fleet-stations"],
     queryFn: mobilityService.getStations,
-    refetchInterval: 5000,
+    refetchInterval: isLive ? 30000 : 5000,
   });
-  const { data: sessionsResponse } = useSessionsList();
-  const { data: bookings = [] } = useAllBookings();
-  const { data: feedbacksResponse } = useFeedbacks(1, 20);
-  const { data: reportSummary } = useDashboardReport();
-
-  // Kết nối SSE thời gian thực để làm mới tức thì khi Mobile đặt giữ, mở khóa, di chuyển hoặc kết thúc chuyến đi
-  useEffect(() => {
-    const token = getCookie("access_token");
-    if (!token) return;
-    const eventSource = new EventSource(`${API_BASE}/iot/stream?token=${encodeURIComponent(token)}`);
-    const refreshLiveQueries = () => {
-      queryClient.invalidateQueries({ queryKey: ["fleet-vehicles"] });
-      queryClient.invalidateQueries({ queryKey: ["fleet-stations"] });
-      queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      queryClient.invalidateQueries({ queryKey: ["bookings"] });
-      queryClient.invalidateQueries({ queryKey: ["reports"] });
-    };
-    eventSource.addEventListener("fleet-telemetry", refreshLiveQueries);
-    return () => {
-      eventSource.removeEventListener("fleet-telemetry", refreshLiveQueries);
-      eventSource.close();
-    };
-  }, [queryClient]);
+  const { data: sessionsResponse, isError: sessionsFailed } = useSessionsList(undefined, isLive ? 15000 : 5000);
+  const { data: bookings, isError: bookingsFailed } = useAllBookings(isLive ? 15000 : 5000);
+  const { data: reportSummary, isError: reportFailed } = useDashboardReport({}, isLive ? 15000 : 5000);
 
   const selected = vehicles?.find((vehicle) => vehicle.id === selectedId);
   const available = vehicles?.filter((vehicle) => vehicle.fleetStatus === "AVAILABLE").length;
   const inUse = vehicles?.filter((vehicle) => vehicle.fleetStatus === "IN_USE").length;
-  const reserved = vehicles?.filter((vehicle) => vehicle.fleetStatus === "RESERVED").length ?? 0;
-  const lowBattery = vehicles?.filter((vehicle) => vehicle.fleetStatus === "LOW_BATTERY" || vehicle.batteryLevel < 20).length;
+  const reserved = vehicles?.filter((vehicle) => vehicle.fleetStatus === "RESERVED").length;
+  const lowBattery = reportSummary?.lowBatteryThreshold === undefined ? undefined : vehicles?.filter(
+    (vehicle) => vehicle.fleetStatus === "LOW_BATTERY" || vehicle.batteryLevel < reportSummary.lowBatteryThreshold,
+  ).length;
   const maintenance = vehicles?.filter((vehicle) => vehicle.fleetStatus === "MAINTENANCE").length;
 
   const allSessions = sessionsResponse?.data ?? [];
   const recentSessions = allSessions.slice(0, 8);
-  const awaitingPaymentCount = allSessions.filter((s) => s.status === SessionStatus.AWAITING_PAYMENT).length;
+  const awaitingPaymentCount = sessionsResponse?.data.filter((s) => s.status === SessionStatus.AWAITING_PAYMENT).length;
   const completedCount = allSessions.filter((s) => s.status === SessionStatus.COMPLETED).length;
-  const openFeedbacksCount = (feedbacksResponse?.data ?? []).filter((f) => f.status !== "RESOLVED").length;
-  const activeBookings = bookings.filter((b) => b.status === "CONFIRMED" || b.status === "PENDING");
-
-  const totalRevenue =
-    typeof (reportSummary as { totalRevenue?: unknown } | undefined)?.totalRevenue === "number"
-      ? ((reportSummary as { totalRevenue: number }).totalRevenue)
-      : allSessions
-          .filter((s) => s.status === SessionStatus.COMPLETED && s.totalFee != null)
-          .reduce((sum, s) => sum + (s.totalFee ?? 0), 0);
+  const activeBookings = (bookings ?? []).filter((b) => b.status === "CONFIRMED" || b.status === "PENDING");
+  const totalRevenue = reportSummary?.totalRevenue;
 
   const stationsWithBikes = [...(stations ?? [])]
     .filter((station) => station.availableVehicles > 0)
@@ -129,9 +117,9 @@ export default function AdminDashboardPage() {
     { label: "Trạm xe", value: stations?.length, Icon: MapPinIcon, tone: "station" },
   ];
   const warnings = [
-    { label: "Đang đặt giữ (15p)", value: reserved, Icon: CalendarCheckIcon, tone: "fleet", href: "/manager/bookings" },
+    { label: "Xe đang được giữ", value: reserved, Icon: CalendarCheckIcon, tone: "fleet", href: "/manager/bookings" },
     { label: "Chờ thanh toán", value: awaitingPaymentCount, Icon: ClockIcon, tone: "station", href: "/manager/bookings" },
-    { label: "Sự cố chờ xử lý", value: openFeedbacksCount, Icon: WarningCircleIcon, tone: "alert", href: "/manager/feedbacks" },
+    { label: "Sự cố chờ xử lý", value: reportSummary?.openFeedbackCount, Icon: WarningCircleIcon, tone: "alert", href: "/manager/feedbacks" },
     { label: "Pin yếu", value: lowBattery, Icon: BatteryWarningIcon, tone: "station", href: "/admin/fleet-map" },
     { label: "Đang bảo trì", value: maintenance, Icon: WrenchIcon, tone: "alert", href: "/admin/fleet-map" },
   ];
@@ -141,7 +129,9 @@ export default function AdminDashboardPage() {
       <PageHeader
         className="admin-entrance"
         title="Điều hành đội xe"
-        description="Theo dõi trực tiếp xe, trạm, đặt giữ 15 phút, chuyến đi và sự cố từ ứng dụng di động."
+        description={reportSummary?.holdDurationMinutes
+          ? `Theo dõi xe, trạm và chuyến đi. Lượt giữ xe trên bản đồ có hiệu lực ${reportSummary.holdDurationMinutes} phút.`
+          : "Theo dõi đội xe, trạm, lượt giữ, chuyến đi và sự cố."}
         actions={
           <Link className={buttonVariants({ className: "h-10 px-3.5" })} href="/admin/fleet-map">
             Bản đồ đội xe <ArrowUpRightIcon />
@@ -160,7 +150,12 @@ export default function AdminDashboardPage() {
         ))}
       </dl>
 
-      {(vehiclesFailed || stationsFailed) && <p role="status" className="text-sm text-destructive">Chưa tải được một phần dữ liệu đội xe.</p>}
+      {(vehiclesFailed || stationsFailed || sessionsFailed || bookingsFailed || reportFailed) && (
+        <p role="status" className="text-sm text-destructive">
+          Chưa cập nhật được một phần dữ liệu.
+          <button type="button" onClick={refreshLiveQueries} className="ml-2 font-medium underline">Thử lại</button>
+        </p>
+      )}
 
       <div className="admin-entrance grid min-w-0 items-start gap-4 [--admin-delay:125ms] xl:grid-cols-[minmax(0,1fr)_340px]">
         <Card className="min-w-0 gap-3 p-0">
@@ -223,9 +218,10 @@ export default function AdminDashboardPage() {
           <div>
             <CardTitle>Lịch sử chuyến đi & Đặt giữ gần đây</CardTitle>
             <CardDescription>
-              Tổng {allSessions.length} chuyến ({completedCount} hoàn tất) · Doanh thu thực thu:{" "}
+              {sessionsResponse ? `${allSessions.length} chuyến (${completedCount} hoàn tất)` : "Đang chờ dữ liệu chuyến đi"}
+              {" · Doanh thu thực thu: "}
               <strong className="text-foreground tabular-nums">
-                {Math.round(totalRevenue).toLocaleString("vi-VN")} đ
+                {totalRevenue === undefined ? "—" : `${totalRevenue.toLocaleString("vi-VN")} đ`}
               </strong>
             </CardDescription>
           </div>
@@ -240,7 +236,7 @@ export default function AdminDashboardPage() {
           {activeBookings.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300">
               <CalendarCheckIcon className="size-4 shrink-0" />
-              <span className="font-medium">Đang giữ chỗ 15 phút ({activeBookings.length}):</span>
+              <span className="font-medium">Lượt giữ đang mở ({activeBookings.length}):</span>
               <span>
                 {activeBookings
                   .slice(0, 3)
@@ -254,7 +250,9 @@ export default function AdminDashboardPage() {
           )}
 
           {recentSessions.length === 0 ? (
-            <p className="py-4 text-sm text-muted-foreground">Chưa có chuyến đi nào trên hệ thống.</p>
+            <p className="py-4 text-sm text-muted-foreground">
+              {sessionsFailed ? "Chưa tải được chuyến đi." : sessionsResponse ? "Chưa có chuyến đi nào." : "Đang tải chuyến đi…"}
+            </p>
           ) : (
             <div className="w-full overflow-x-auto rounded-md border">
               <table className="w-full text-left text-sm">

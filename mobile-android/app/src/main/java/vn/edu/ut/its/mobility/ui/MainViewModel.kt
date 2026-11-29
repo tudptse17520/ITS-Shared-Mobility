@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import vn.edu.ut.its.mobility.data.SessionManager
@@ -15,6 +18,8 @@ import vn.edu.ut.its.mobility.network.RetrofitClient
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sessionManager = SessionManager(application)
+    private var initialDataJob: Job? = null
+    private var fleetRefreshJob: Job? = null
 
     var isAuthenticated by mutableStateOf(false)
         private set
@@ -37,12 +42,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var vnpayPaymentUrl by mutableStateOf<String?>(null)
         private set
+    var paymentDebt by mutableStateOf<PaymentDebtDto?>(null)
+        private set
     var rideHistory by mutableStateOf<List<RideSessionDto>>(emptyList())
         private set
     var isLoadingHistory by mutableStateOf(false)
         private set
 
     var isLoading by mutableStateOf(false)
+        private set
+    var isLoadingDebt by mutableStateOf(false)
+        private set
+    var isRefreshingFleet by mutableStateOf(false)
+        private set
+    var isMobilityStateReady by mutableStateOf(false)
         private set
     var statusMessage by mutableStateOf<String?>(null)
     var errorMessage by mutableStateOf<String?>(null)
@@ -89,6 +102,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun login(username: String, password: String) {
+        if (isLoading) return
         viewModelScope.launch {
             isLoading = true
             clearMessages()
@@ -105,6 +119,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Đăng nhập thất bại")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Không kết nối được máy chủ."
             } finally {
                 isLoading = false
@@ -113,6 +128,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun register(username: String, password: String, fullName: String, phoneNumber: String) {
+        if (isLoading) return
         viewModelScope.launch {
             isLoading = true
             clearMessages()
@@ -131,6 +147,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Đăng ký thất bại")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -139,62 +156,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        isAuthenticated = false
+        isMobilityStateReady = false
+        viewModelScope.coroutineContext.cancelChildren()
         sessionManager.clearToken()
         RetrofitClient.authToken = null
-        isAuthenticated = false
         currentUser = null
         reservedVehicleId = null
         reservationExpiresAtMillis = null
         activeRide = null
         completedRideForPayment = null
         vnpayPaymentUrl = null
+        paymentDebt = null
         selectedVehicle = null
+        stations = emptyList()
+        vehicles = emptyList()
         rideHistory = emptyList()
+        clearMessages()
     }
 
     fun loadInitialData() {
-        viewModelScope.launch {
-            isLoading = true
+        if (!isAuthenticated || initialDataJob?.isActive == true) return
+        initialDataJob = viewModelScope.launch {
             try {
                 val meRes = RetrofitClient.api.getMe()
                 if (meRes.isSuccessful) {
                     currentUser = meRes.body()
                 }
-
-                val stRes = RetrofitClient.api.getStations()
-                if (stRes.isSuccessful && stRes.body() != null) {
-                    stations = stRes.body()!!
-                }
-
-                val vRes = RetrofitClient.api.getNearbyVehicles(userLat, userLng, 25.0, false)
-                if (vRes.isSuccessful && vRes.body() != null) {
-                    vehicles = vRes.body()!!
-                    if (selectedVehicle == null && vehicles.isNotEmpty()) {
-                        selectedVehicle = vehicles.first()
-                    }
-                }
-
-                runCatching {
-                    val activeRes = RetrofitClient.api.getActiveRide(currentUser?.id)
-                    if (activeRes.isSuccessful && activeRes.body() != null) {
-                        val ride = activeRes.body()!!
-                        if (ride.endTime == null) {
-                            activeRide = ride
-                        } else if (!ride.paid) {
-                            completedRideForPayment = ride
-                        }
-                    }
+                val response = RetrofitClient.api.getMobilityState()
+                val state = response.body()
+                if (response.isSuccessful && state != null) {
+                    reservedVehicleId = state.reservation?.vehicleId
+                    reservationExpiresAtMillis = state.reservation?.expiresAtEpochMillis
+                    activeRide = state.activeRide
+                    completedRideForPayment = state.awaitingPayment
+                    isMobilityStateReady = true
+                } else {
+                    errorMessage = parseError(response.errorBody()?.string(), "Chưa khôi phục được trạng thái chuyến đi.")
                 }
             } catch (e: Exception) {
-                errorMessage = "Không tải được danh sách xe."
+                if (e is CancellationException) throw e
+                errorMessage = "Chưa kết nối được để khôi phục trạng thái chuyến đi."
             } finally {
-                isLoading = false
+                if (isAuthenticated) refreshFleet()
             }
         }
     }
 
     fun refreshFleet() {
-        viewModelScope.launch {
+        if (!isAuthenticated) return
+        fleetRefreshJob?.cancel()
+        fleetRefreshJob = viewModelScope.launch {
+            isRefreshingFleet = true
             try {
                 val stRes = RetrofitClient.api.getStations()
                 if (stRes.isSuccessful && stRes.body() != null) {
@@ -207,12 +220,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         selectedVehicle = vehicles.find { it.id == sel.id }
                     }
                 }
-            } catch (_: Exception) {
+                if (!stRes.isSuccessful || !vRes.isSuccessful) {
+                    errorMessage = "Chưa cập nhật được dữ liệu xe và trạm. Hãy thử lại."
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                errorMessage = "Mất kết nối khi cập nhật xe và trạm."
+            } finally {
+                isRefreshingFleet = false
             }
         }
     }
 
+    fun refreshMap() {
+        clearMessages()
+        if (isMobilityStateReady) refreshFleet() else loadInitialData()
+    }
+
+    fun finishReservationCountdown() {
+        reservedVehicleId = null
+        reservationExpiresAtMillis = null
+        refreshFleet()
+    }
+
     fun reserveSelectedVehicle() {
+        if (isLoading) return
         val vehicle = selectedVehicle ?: return
         viewModelScope.launch {
             isLoading = true
@@ -229,6 +261,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Đặt giữ xe thất bại")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -237,6 +270,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelSelectedReservation() {
+        if (isLoading) return
         val vehicle = selectedVehicle ?: return
         viewModelScope.launch {
             isLoading = true
@@ -254,6 +288,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Không thể hủy đặt giữ xe")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -272,6 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Không thể tải lịch sử chuyến đi")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Không tải được lịch sử chuyến đi."
             } finally {
                 isLoadingHistory = false
@@ -280,6 +316,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startRideByCode(rawCode: String) {
+        if (isLoading) return
+        if (!isMobilityStateReady) {
+            errorMessage = "Chưa đồng bộ trạng thái chuyến đi. Hãy làm mới rồi thử lại."
+            return
+        }
         val normalizedCode = extractVehicleCodeFromQr(rawCode)
         if (normalizedCode.isBlank()) {
             errorMessage = "Mã xe không hợp lệ."
@@ -307,6 +348,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Không thể mở khóa xe")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -315,6 +357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun simulateIotRideStep() {
+        if (isLoading) return
         val sessionId = activeRide?.sessionId ?: return
         viewModelScope.launch {
             isLoading = true
@@ -329,6 +372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Không thể mô phỏng di chuyển")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -337,6 +381,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun endCurrentRide() {
+        if (isLoading) return
         val ride = activeRide ?: return
         viewModelScope.launch {
             isLoading = true
@@ -347,15 +392,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     EndRideRequest(ride.currentLatitude, ride.currentLongitude)
                 )
                 if (res.isSuccessful && res.body() != null) {
-                    completedRideForPayment = res.body()
+                    completedRideForPayment = res.body()?.takeUnless { it.paid }
+                    paymentDebt = null
                     activeRide = null
                     vnpayPaymentUrl = null
-                    statusMessage = "Đã khóa xe. Bạn có thể thanh toán cước chuyến đi."
+                    statusMessage = if (completedRideForPayment != null) {
+                        "Đã khóa xe. Bạn có thể thanh toán cước chuyến đi."
+                    } else {
+                        "Đã khóa xe. Chuyến đi đã hoàn tất."
+                    }
                     refreshFleet()
                 } else {
                     errorMessage = parseError(res.errorBody()?.string(), "Không thể kết thúc chuyến đi")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -367,19 +418,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (ride.paid) return
         clearMessages()
         vnpayPaymentUrl = null
+        paymentDebt = null
         completedRideForPayment = ride
     }
 
     fun dismissPaymentScreen() {
         completedRideForPayment = null
         vnpayPaymentUrl = null
+        paymentDebt = null
         clearMessages()
         loadRideHistory()
     }
 
     fun initiatePayment(method: String) {
+        if (isLoading || isLoadingDebt) return
         val ride = completedRideForPayment ?: return
-        val amount = ride.totalFee ?: ride.estimatedFee
+        val debt = paymentDebt ?: return
+        val amount = debt.remainingFee
+        if (amount <= 0.0 || (method == "Vnpay" && !debt.vnpayAvailable)) return
         viewModelScope.launch {
             isLoading = true
             clearMessages()
@@ -399,6 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         completedRideForPayment = null
                         vnpayPaymentUrl = null
+                        paymentDebt = null
                         statusMessage = "Đã thanh toán chuyến ${ride.sessionCode}."
                         refreshFleet()
                         loadRideHistory()
@@ -407,6 +464,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Tạo giao dịch thất bại")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Mất kết nối. Bạn thử lại nhé."
             } finally {
                 isLoading = false
@@ -415,21 +473,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun finishVnpayFlow() {
-        val sessionId = completedRideForPayment?.sessionId
+        vnpayPaymentUrl = null
+        refreshPaymentDebt(checkVnpay = true)
+    }
+
+    fun refreshPaymentDebt(checkVnpay: Boolean = false) {
+        val sessionId = completedRideForPayment?.sessionId ?: return
+        if (isLoadingDebt) return
         viewModelScope.launch {
-            if (sessionId != null) {
-                try {
-                    val res = RetrofitClient.api.getRideSession(sessionId)
-                    if (res.isSuccessful && res.body() != null && res.body()!!.paid) {
-                        statusMessage = "Đã thanh toán qua VNPay."
-                    }
-                } catch (_: Exception) {
+            isLoadingDebt = true
+            clearMessages()
+            try {
+                val response = RetrofitClient.api.getPaymentDebt(sessionId)
+                val debt = response.body()
+                if (completedRideForPayment?.sessionId != sessionId) return@launch
+                if (!response.isSuccessful || debt == null) {
+                    paymentDebt = null
+                    errorMessage = parseError(response.errorBody()?.string(), "Chưa tải được số tiền cần thanh toán.")
+                } else if (debt.remainingFee <= 0.0) {
+                    completedRideForPayment = null
+                    vnpayPaymentUrl = null
+                    paymentDebt = null
+                    statusMessage = "Chuyến đi đã được thanh toán."
+                    refreshFleet()
+                    loadRideHistory()
+                } else {
+                    paymentDebt = debt
+                    if (checkVnpay) statusMessage = "Chưa nhận được xác nhận thanh toán. Hãy kiểm tra lại sau ít giây."
                 }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                paymentDebt = null
+                errorMessage = "Mất kết nối khi kiểm tra thanh toán."
+            } finally {
+                isLoadingDebt = false
             }
-            completedRideForPayment = null
-            vnpayPaymentUrl = null
-            refreshFleet()
-            loadRideHistory()
         }
     }
 
@@ -457,6 +535,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     errorMessage = parseError(res.errorBody()?.string(), "Gửi báo cáo sự cố thất bại")
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 errorMessage = "Lỗi kết nối: ${e.localizedMessage}"
             } finally {
                 isLoading = false

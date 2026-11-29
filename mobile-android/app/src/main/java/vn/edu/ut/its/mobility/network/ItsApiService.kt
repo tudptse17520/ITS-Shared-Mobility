@@ -41,11 +41,8 @@ interface ItsApiService {
         @Body request: EndRideRequest
     ): Response<RideSessionDto>
 
-    @GET("mobility/rides/{sessionId}")
-    suspend fun getRideSession(@Path("sessionId") sessionId: Long): Response<RideSessionDto>
-
-    @GET("mobility/rides/active")
-    suspend fun getActiveRide(@Query("userId") userId: Long? = null): Response<RideSessionDto?>
+    @GET("mobility/state")
+    suspend fun getMobilityState(): Response<MobilityStateDto>
 
     @GET("mobility/rides/history")
     suspend fun getRideHistory(@Query("userId") userId: Long? = null): Response<List<RideSessionDto>>
@@ -55,6 +52,9 @@ interface ItsApiService {
 
     @POST("payments")
     suspend fun createPayment(@Body request: PaymentRequestDto): Response<PaymentResponseDto>
+
+    @GET("payments/ride-sessions/{sessionId}/debt")
+    suspend fun getPaymentDebt(@Path("sessionId") sessionId: Long): Response<PaymentDebtDto>
 
     @POST("feedbacks")
     suspend fun createFeedback(@Body request: FeedbackRequestDto): Response<FeedbackResponseDto>

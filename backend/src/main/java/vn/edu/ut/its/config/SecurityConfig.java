@@ -32,7 +32,7 @@ import java.util.List;
  * Cấu hình Spring Security cho hệ thống ITS-Shared-Mobility.
  * - Stateless JWT Authentication.
  * - Bật @EnableMethodSecurity cho phân quyền @PreAuthorize (ADMIN / USER).
- * - Public chỉ cho login/register, Swagger và VNPay IPN/Return; SSE stream yêu cầu JWT (Authorization hoặc ?token=).
+ * - API nội bộ, bao gồm stream SSE, dùng JWT qua Authorization.
  */
 @Configuration
 @EnableWebSecurity
@@ -81,6 +81,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> {
                     auth
                             .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/actuator/health/readiness").permitAll()
                             .requestMatchers("/api/v1/auth/login", "/api/v1/auth/register").permitAll()
                             .requestMatchers(
                                     "/swagger-ui/**",

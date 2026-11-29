@@ -12,11 +12,11 @@ const BOOKING_KEYS = {
   lists: () => [...BOOKING_KEYS.all, "list"] as const,
 };
 
-export const useAllBookings = () => {
+export const useAllBookings = (refetchInterval = 5000) => {
   return useQuery({
     queryKey: BOOKING_KEYS.lists(),
     queryFn: () => getAllBookings(),
-    refetchInterval: 5000,
+    refetchInterval,
   });
 };
 

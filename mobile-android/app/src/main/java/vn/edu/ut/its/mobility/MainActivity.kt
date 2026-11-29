@@ -49,8 +49,8 @@ class MainActivity : ComponentActivity() {
                 val ride = vm.activeRide
                 val screen = when {
                     !vm.isAuthenticated -> Screen.SignIn
-                    payment != null -> Screen.Payment(payment)
                     ride != null -> Screen.Ride(ride)
+                    payment != null -> Screen.Payment(payment)
                     else -> Screen.Map
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

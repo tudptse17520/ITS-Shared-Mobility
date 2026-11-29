@@ -4,7 +4,7 @@ services:
     runtime: docker
     rootDir: backend
     plan: free
-    healthCheckPath: /v3/api-docs
+    healthCheckPath: /actuator/health/readiness
     envVars:
       - key: DB_DRIVER
         value: "org.postgresql.Driver"

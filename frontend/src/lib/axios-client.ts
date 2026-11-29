@@ -12,14 +12,14 @@ import type { ApiErrorResponse } from "@/types/api";
 import { getCookie, removeCookie } from "@/utils/storage";
 
 // Sử dụng biến môi trường trực tiếp để tránh lỗi khi env.ts validate fail
-const BASE_URL =
+export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
 
 /**
  * Axios instance chính cho toàn bộ ứng dụng
  */
 const axiosClient = axios.create({
-  baseURL: BASE_URL,
+  baseURL: API_BASE_URL,
   timeout: 60000,
   headers: {
     "Content-Type": "application/json",

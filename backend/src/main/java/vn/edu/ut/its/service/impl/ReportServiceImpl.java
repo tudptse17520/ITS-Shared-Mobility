@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import vn.edu.ut.its.constant.StationDockStatus;
+import vn.edu.ut.its.constant.FeedbackStatus;
 import vn.edu.ut.its.constant.PaymentStatus;
 import vn.edu.ut.its.constant.RideSessionStatus;
 import vn.edu.ut.its.dto.report.DashboardReportDTO;
@@ -26,7 +27,9 @@ import vn.edu.ut.its.repository.StationZoneRepository;
 import vn.edu.ut.its.repository.RideSessionRepository;
 import vn.edu.ut.its.repository.StationDockRepository;
 import vn.edu.ut.its.repository.PaymentRepository;
+import vn.edu.ut.its.repository.FeedbackRepository;
 import vn.edu.ut.its.service.ReportService;
+import vn.edu.ut.its.service.RuntimeConfigProvider;
 
 @Service
 @RequiredArgsConstructor
@@ -37,6 +40,8 @@ public class ReportServiceImpl implements ReportService {
     private final RideSessionRepository rideSessionRepository;
     private final PaymentRepository paymentRepository;
     private final StationZoneRepository stationZoneRepository;
+    private final FeedbackRepository feedbackRepository;
+    private final RuntimeConfigProvider runtimeConfigProvider;
 
     @Override
     public RevenueReportDTO getRevenueReport(String startDate, String endDate) {
@@ -256,6 +261,9 @@ public class ReportServiceImpl implements ReportService {
                 .totalRidesStarted(flow.getTotalRidesStarted())
                 .totalRidesEnded(flow.getTotalRidesEnded())
                 .activeRides(activeRides)
+                .openFeedbackCount(feedbackRepository.countByStatusNot(FeedbackStatus.RESOLVED))
+                .holdDurationMinutes(runtimeConfigProvider.getHoldDurationMinutes())
+                .lowBatteryThreshold(runtimeConfigProvider.getLowBatteryThreshold())
                 .totalRevenue(rev.getTotalRevenue())
                 .occupancyRate(occ.getAverageOccupancyRate())
                 .peakHour(peak.getPeakHour())

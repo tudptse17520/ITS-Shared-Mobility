@@ -140,7 +140,10 @@ fun HomeMapScreen(viewModel: MainViewModel) {
             while (true) {
                 val rem = ((expiresAt - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
                 remainingReserveSeconds = rem
-                if (rem <= 0L) break
+                if (rem <= 0L) {
+                    viewModel.finishReservationCountdown()
+                    break
+                }
                 delay(1000L)
             }
         }
@@ -188,7 +191,7 @@ fun HomeMapScreen(viewModel: MainViewModel) {
                                 DropdownMenuItem(
                                     text = { Text("Làm mới") },
                                     leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
-                                    onClick = { showOptions = false; viewModel.refreshFleet() },
+                                    onClick = { showOptions = false; viewModel.refreshMap() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Đăng xuất") },
@@ -248,6 +251,7 @@ fun HomeMapScreen(viewModel: MainViewModel) {
                             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Text("Danh sách xe", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                 VehicleList(vehicles, featured?.id, ::inspect, Modifier.weight(1f))
+                                if (viewModel.isRefreshingFleet && vehicles.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 if (sheet == FleetSheet.NONE) ItsNotice(notice, isError = viewModel.errorMessage != null)
                             }
                         }
@@ -267,6 +271,7 @@ fun HomeMapScreen(viewModel: MainViewModel) {
                     } else if (!viewModel.isLoading) {
                         Text("Không có xe phù hợp.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
                     }
+                    if (viewModel.isRefreshingFleet && vehicles.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (sheet == FleetSheet.NONE) ItsNotice(notice, isError = viewModel.errorMessage != null)
                     Spacer(Modifier.height(1.dp))
                 }
@@ -291,8 +296,9 @@ fun HomeMapScreen(viewModel: MainViewModel) {
             VehicleDetailsSheet(
                 vehicle = selected,
                 currency = currency,
+                ownsReservation = viewModel.reservedVehicleId == selected.id,
                 holdRemainingSeconds = holdRemaining,
-                loading = viewModel.isLoading,
+                loading = viewModel.isLoading || !viewModel.isMobilityStateReady,
                 notice = notice,
                 isError = viewModel.errorMessage != null,
                 onDismiss = { sheet = FleetSheet.NONE },
@@ -421,6 +427,7 @@ private fun VehicleRow(vehicle: FleetVehicleDto, highlighted: Boolean) {
 private fun VehicleDetailsSheet(
     vehicle: FleetVehicleDto,
     currency: NumberFormat,
+    ownsReservation: Boolean,
     holdRemainingSeconds: Long,
     loading: Boolean,
     notice: String?,
@@ -431,7 +438,7 @@ private fun VehicleDetailsSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     val reserved = vehicle.fleetStatus == "RESERVED"
-    val rentable = vehicle.fleetStatus == "AVAILABLE" || reserved
+    val rentable = vehicle.fleetStatus == "AVAILABLE" || (reserved && ownsReservation)
     val holdSuffix = if (reserved && holdRemainingSeconds > 0L) {
         " (%02d:%02d)".format(holdRemainingSeconds / 60, holdRemainingSeconds % 60)
     } else ""
@@ -457,7 +464,7 @@ private fun VehicleDetailsSheet(
             ItsNotice(notice, isError)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ItsButton(onReserve, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !loading && rentable, outlined = true) {
-                    Text(if (reserved) "Hủy giữ xe" else "Giữ xe")
+                    Text(if (reserved && ownsReservation) "Hủy giữ xe" else "Giữ xe")
                 }
                 ItsButton(onUnlock, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !loading && rentable) {
                     Text("Mở khóa")

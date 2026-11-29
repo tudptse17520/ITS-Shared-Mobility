@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -40,6 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "vnpay.hash-secret=ITS_AUDIT_TEST_SECRET_KEY_2026"
 })
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
+@DirtiesContext
 class PostAuditImprovementsTest {
 
     @Autowired
@@ -234,7 +238,7 @@ class PostAuditImprovementsTest {
     }
 
     @Test
-    void sseEndpointsRejectUnauthenticatedAndAcceptQueryToken() throws Exception {
+    void sseEndpointsRequireAuthorizationHeaderAndScopeFleetToAdmins() throws Exception {
         String rawUserJwt = rawJwtFor("user");
 
         mockMvc.perform(get("/api/v1/iot/stream"))
@@ -244,9 +248,15 @@ class PostAuditImprovementsTest {
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/api/v1/iot/stream").param("token", rawUserJwt))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/iot/stream").header("Authorization", bearerFor("user")))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/iot/stream").header("Authorization", bearerFor("admin")))
                 .andExpect(request().asyncStarted());
 
-        mockMvc.perform(get("/api/v1/stations/availability-stream").param("token", rawUserJwt))
+        mockMvc.perform(get("/api/v1/stations/availability-stream").header("Authorization", bearerFor("user")))
                 .andExpect(request().asyncStarted());
     }
 

@@ -1,9 +1,15 @@
 package vn.edu.ut.its.repository;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.ut.its.constant.RideSessionStatus;
 import vn.edu.ut.its.entity.RideSession;
+
+import java.util.Optional;
 
 /**
  * Repository for RideSession entity.
@@ -11,6 +17,13 @@ import vn.edu.ut.its.entity.RideSession;
  */
 @Repository
 public interface RideSessionRepository extends JpaRepository<RideSession, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select ride from RideSession ride where ride.id = :id")
+    Optional<RideSession> findByIdForUpdate(@Param("id") Long id);
+
+    @Query("select ride.vehicle.id from RideSession ride where ride.id = :id")
+    Optional<Long> findVehicleId(@Param("id") Long id);
 
     /**
      * Check if any ride session with the given status exists for vehicles of a specific vehicle type.
@@ -27,6 +40,9 @@ public interface RideSessionRepository extends JpaRepository<RideSession, Long> 
     java.util.List<RideSession> findByUser_IdOrderByStartedAtDesc(Long userId);
 
     java.util.Optional<RideSession> findFirstByUser_IdAndStatusAndEndedAtIsNullOrderByStartedAtDesc(Long userId, RideSessionStatus status);
+
+    Optional<RideSession> findFirstByUser_IdAndStatusAndEndedAtIsNotNullOrderByEndedAtDesc(
+            Long userId, RideSessionStatus status);
 
     @org.springframework.data.jpa.repository.Query("""
             SELECT DISTINCT r FROM RideSession r

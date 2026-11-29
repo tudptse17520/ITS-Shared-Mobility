@@ -1,17 +1,32 @@
 package vn.edu.ut.its.repository;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import vn.edu.ut.its.constant.PaymentStatus;
 import vn.edu.ut.its.entity.Payment;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Repository interface for Payment entity.
  */
 @Repository
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
+    interface PaymentTarget {
+        Long getRideSessionId();
+        Long getBookingId();
+    }
+
+    @Query("""
+            select ride.id as rideSessionId, booking.id as bookingId
+            from Payment payment left join payment.rideSession ride left join payment.booking booking
+            where payment.id = :id
+            """)
+    Optional<PaymentTarget> findTarget(@Param("id") Long id);
+
     List<Payment> findByRideSession_IdAndStatus(Long rideSessionId, PaymentStatus status);
 
     List<Payment> findByBooking_IdAndStatus(Long bookingId, PaymentStatus status);

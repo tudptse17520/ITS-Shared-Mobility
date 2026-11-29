@@ -115,14 +115,7 @@ fun AuthScreen(viewModel: MainViewModel) {
                     }
                 }
 
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (!registering) {
-                        TextButton(
-                            onClick = { username = "user"; password = "password"; viewModel.clearMessages() },
-                            enabled = !viewModel.isLoading,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text("Điền tài khoản thử") }
-                    }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     TextButton(
                         onClick = { registering = !registering; viewModel.clearMessages() },
                         enabled = !viewModel.isLoading,

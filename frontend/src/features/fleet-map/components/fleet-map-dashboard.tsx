@@ -18,7 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { VietMapLeaflet } from "./vietmap-leaflet";
-import { getCookie } from "@/utils/storage";
+import { useFleetTelemetry, type FleetUpdate } from "../hooks/use-fleet-telemetry";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
   mobilityService,
@@ -27,9 +27,6 @@ import {
   type StationItem,
   type TelemetryLogItem,
 } from "@/services/mobility.service";
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api/v1";
 
 function statusBadgeClass(status: string): string {
   switch (status) {
@@ -67,18 +64,15 @@ export function FleetMapDashboard() {
   const [activeSimSession, setActiveSimSession] = useState<RideSessionItem | null>(null);
   const [isAutoSimulating, setIsAutoSimulating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [sseConnected, setSseConnected] = useState(false);
-  const [concurrencyResult, setConcurrencyResult] = useState<{
-    total: number;
-    success: number;
-    conflict: number;
-    durationMs: number;
-  } | null>(null);
+  const [fleetError, setFleetError] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
   const simTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fleetRequestPending = useRef(false);
 
   const fetchData = useCallback(async () => {
+    if (fleetRequestPending.current) return;
+    fleetRequestPending.current = true;
     try {
       const [stationList, vehicleList] = await Promise.all([
         mobilityService.getStations(),
@@ -87,10 +81,11 @@ export function FleetMapDashboard() {
       setStations(stationList);
       setVehicles(vehicleList);
       setSelectedVehicleId((current) => current ?? vehicleList[0]?.id ?? null);
-    } catch (error) {
-      console.error("Failed to fetch fleet data:", error);
-      toast.error("Không thể tải dữ liệu đội xe từ Backend.");
+      setFleetError(false);
+    } catch {
+      setFleetError(true);
     } finally {
+      fleetRequestPending.current = false;
       setIsLoading(false);
     }
   }, []);
@@ -110,44 +105,30 @@ export function FleetMapDashboard() {
     };
   }, [fetchData]);
 
-  // Kết nối SSE để nhận tọa độ GPS & % pin realtime (đính kèm JWT token qua query param)
-  useEffect(() => {
-    const token = getCookie("access_token");
-    if (!token) {
+  const applyTelemetry = useCallback((data: FleetUpdate | null) => {
+    if (!data) {
+      void fetchData();
       return;
     }
-    const eventSource = new EventSource(`${API_BASE}/iot/stream?token=${encodeURIComponent(token)}`);
-    eventSource.onopen = () => setSseConnected(true);
-    eventSource.addEventListener("fleet-telemetry", (event) => {
-      setSseConnected(true);
-      try {
-        const data = JSON.parse((event as MessageEvent).data);
-        setVehicles((prev) =>
-          prev.map((v) =>
-            v.id === data.vehicleId
-              ? {
-                  ...v,
-                  latitude: data.latitude ?? v.latitude,
-                  longitude: data.longitude ?? v.longitude,
-                  batteryLevel: data.batteryLevel ?? v.batteryLevel,
-                  lockStatus: data.lockStatus ?? v.lockStatus,
-                  fleetStatus: data.fleetStatus ?? v.fleetStatus,
-                }
-              : v
-          )
-        );
-      } catch {
-        // Ignore malformed SSE payload
-      }
-    });
-    eventSource.onerror = () => {
-      setSseConnected(false);
-    };
+    setVehicles((prev) => prev.map((vehicle) => vehicle.id === data.id
+      ? {
+          ...vehicle,
+          latitude: data.latitude ?? vehicle.latitude,
+          longitude: data.longitude ?? vehicle.longitude,
+          batteryLevel: data.batteryLevel ?? vehicle.batteryLevel,
+          lockStatus: data.lockStatus ?? vehicle.lockStatus,
+          fleetStatus: data.fleetStatus ?? vehicle.fleetStatus,
+        }
+      : vehicle));
+  }, [fetchData]);
+  const sseConnected = useFleetTelemetry(applyTelemetry);
 
-    return () => {
-      eventSource.close();
-    };
-  }, []);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) void fetchData();
+    }, sseConnected ? 30000 : 5000);
+    return () => clearInterval(timer);
+  }, [fetchData, sseConnected]);
 
   // Tải lịch sử lộ trình GPS của xe đang chọn
   useEffect(() => {
@@ -245,25 +226,6 @@ export function FleetMapDashboard() {
     }
   };
 
-  const handleRunConcurrencyTest = async () => {
-    if (!selectedVehicle) return;
-    setConcurrencyResult(null);
-    const total = 20;
-    const t0 = performance.now();
-    const results = await Promise.allSettled(
-      Array.from({ length: total }, () =>
-        mobilityService.reserveVehicle(selectedVehicle.id)
-      )
-    );
-    const durationMs = Math.round(performance.now() - t0);
-    const success = results.filter((r) => r.status === "fulfilled").length;
-    const conflict = total - success;
-
-    setConcurrencyResult({ total, success, conflict, durationMs });
-    toast.success(`Kiểm thử ${total} request đồng thời: ${success} thành công, ${conflict} bị chặn (409 Conflict)`);
-    await fetchData();
-  };
-
   const handleCancelReserve = async () => {
     if (!selectedVehicle) return;
     try {
@@ -292,7 +254,7 @@ export function FleetMapDashboard() {
             }
           >
             <Activity className="w-3.5 h-3.5 mr-1.5" />
-            {sseConnected ? "Đang cập nhật" : "Đang kết nối"}
+            {sseConnected ? "Cập nhật trực tiếp" : "Cập nhật định kỳ"}
           </Badge>
           <Button variant="outline" size="sm" onClick={fetchData} disabled={isLoading}>
             <RefreshCw className="w-4 h-4 mr-1.5" />
@@ -300,6 +262,12 @@ export function FleetMapDashboard() {
           </Button>
         </div>
       </div>
+
+      {fleetError && (
+        <p role="status" className="text-sm text-destructive">
+          Chưa tải được dữ liệu mới của đội xe. Chọn Làm mới để thử lại.
+        </p>
+      )}
 
       <dl aria-label="Tình hình đội xe" className="operations-metrics its-stagger">
         {[
@@ -495,25 +463,6 @@ export function FleetMapDashboard() {
                     )}
                   </div>
 
-                  <details className="space-y-2 border-t pt-3">
-                    <summary className="cursor-pointer text-sm font-medium">Thử đặt xe cùng lúc</summary>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full border-amber-500/50 text-amber-600 hover:bg-amber-500/10"
-                      onClick={handleRunConcurrencyTest}
-                    >
-                      Chạy thử 20 lượt đặt
-                    </Button>
-                    {concurrencyResult && (
-                      <div className="rounded-md bg-muted p-2.5 text-xs space-y-1">
-                        <div>Số lượt đặt: <strong>{concurrencyResult.total}</strong></div>
-                        <div className="text-emerald-600">Thành công: <strong>{concurrencyResult.success}</strong></div>
-                        <div className="text-rose-600">Bị từ chối: <strong>{concurrencyResult.conflict}</strong></div>
-                        <div>Thời gian hoàn tất: <strong>{concurrencyResult.durationMs} ms</strong></div>
-                      </div>
-                    )}
-                  </details>
                 </>
               ) : (
                 <p className="text-sm text-muted-foreground">Chọn xe trên bản đồ hoặc trong danh sách.</p>
