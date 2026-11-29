@@ -21,6 +21,18 @@ fun resolveConfig(key: String, defaultValue: String = ""): String {
     return gradleProp ?: localProp ?: envProp ?: defaultValue
 }
 
+val releaseSigningVariables = listOf(
+    "ITS_RELEASE_STORE_FILE",
+    "ITS_RELEASE_STORE_PASSWORD",
+    "ITS_RELEASE_KEY_ALIAS",
+    "ITS_RELEASE_KEY_PASSWORD",
+)
+val releaseSigning = releaseSigningVariables.associateWith { providers.environmentVariable(it).orNull }
+val hasReleaseSigning = releaseSigning.values.any { !it.isNullOrBlank() }
+require(!hasReleaseSigning || releaseSigning.values.all { !it.isNullOrBlank() }) {
+    "Set all ITS_RELEASE_* signing variables together or leave them unset to build an unsigned APK."
+}
+
 android {
     namespace = "vn.edu.ut.its.mobility"
     compileSdk = 35
@@ -45,11 +57,24 @@ android {
         manifestPlaceholders["allowCleartextTraffic"] = "false"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("itsRelease") {
+                storeFile = rootProject.file(releaseSigning.getValue("ITS_RELEASE_STORE_FILE")!!)
+                require(storeFile?.isFile == true) { "ITS_RELEASE_STORE_FILE must point to an existing keystore." }
+                storePassword = releaseSigning.getValue("ITS_RELEASE_STORE_PASSWORD")
+                keyAlias = releaseSigning.getValue("ITS_RELEASE_KEY_ALIAS")
+                keyPassword = releaseSigning.getValue("ITS_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["allowCleartextTraffic"] = "true"
         }
         release {
+            signingConfig = signingConfigs.findByName("itsRelease")
             val apiBaseUrl = resolveConfig(
                 "RELEASE_API_BASE_URL",
                 "https://its-shared-mobility-api.onrender.com/api/v1/"

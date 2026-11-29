@@ -132,6 +132,7 @@ backend/coverage/
 *.sqlite
 *.sqlite3
 *.bak
+*.dump
 *.sql
 !backend/src/main/resources/db/migration/**/*.sql
 
@@ -152,6 +153,11 @@ mobile-android/build/
 mobile-android/app/build/
 mobile-android/local.properties
 mobile-android/.idea/
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
 !mobile-android/gradle/wrapper/gradle-wrapper.jar
 
 # ==================================================

@@ -96,11 +96,15 @@ jobs:
           bash scripts/check-migrations.sh
 
   backend-postgres:
-    name: Backend API & Integration Tests (PostgreSQL 17)
+    name: Backend API & Integration Tests (PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["17", "18"]
     services:
       postgres:
-        image: postgres:17
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_DB: its_ci_test
           POSTGRES_USER: its_ci
@@ -134,7 +138,7 @@ jobs:
           bash scripts/check-migrations.sh
 
   android:
-    name: Mobile Android (Unit Tests & Debug APK)
+    name: Mobile Android (Unit Tests & APKs)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -166,11 +170,19 @@ jobs:
               "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
             fi
           fi
-      - name: Run unit tests and build Debug APK
+      - name: Run unit tests and build Debug and Release APKs
         env:
           API_BASE_URL: "http://10.0.2.2:8080/api/v1/"
           VIETMAP_API_KEY: ""
           MAPS_API_KEY: "MAPS_API_KEY_PLACEHOLDER"
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: its-android-${{ github.sha }}
+          path: |
+            mobile-android/app/build/outputs/apk/debug/app-debug.apk
+            mobile-android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
