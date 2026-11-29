@@ -430,6 +430,12 @@ class SecurityAndWorkflowAuditTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"));
         assertEquals(PaymentStatus.PENDING, paymentRepository.findById(second.getId()).orElseThrow().getStatus());
+        var expiredLink = paymentRepository.findById(second.getId()).orElseThrow();
+        expiredLink.setPaymentTime(LocalDateTime.now().minusMinutes(16));
+        paymentRepository.save(expiredLink);
+        assertThrows(BusinessRuleViolationException.class, () -> paymentService.createPayment(new PaymentRequestDTO(
+                sessionId, null, fare, PaymentMethod.Vnpay, FeeType.RIDE_FEE), null));
+        assertEquals(PaymentStatus.PENDING, paymentRepository.findById(second.getId()).orElseThrow().getStatus());
 
         mockMvc.perform(get("/api/v1/payments/vnpay-ipn")
                         .param("vnp_TxnRef", validParams.get("vnp_TxnRef"))

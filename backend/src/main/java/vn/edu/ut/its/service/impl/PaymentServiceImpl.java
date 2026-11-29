@@ -140,13 +140,14 @@ public class PaymentServiceImpl implements PaymentService {
             if (candidate.getPaymentMethod() != PaymentMethod.Vnpay) {
                 continue;
             }
-            if (isVnpayOrderExpired(candidate, now)) {
-                candidate.setStatus(PaymentStatus.FAILED);
-            } else if (openOrder == null || candidate.getId() < openOrder.getId()) {
+            if (openOrder == null || candidate.getId() < openOrder.getId()) {
                 openOrder = candidate;
             }
         }
         if (openOrder != null) {
+            if (isVnpayOrderExpired(openOrder, now)) {
+                throw new BusinessRuleViolationException("Liên kết VNPay đã hết hạn. Cần đối chiếu giao dịch cũ trước khi thanh toán lại.");
+            }
             if (paymentMethod != PaymentMethod.Vnpay || openOrder.getAmount().compareTo(requestDTO.getAmount()) != 0) {
                 throw new BusinessRuleViolationException("Giao dịch VNPay đang chờ xác nhận. Hãy kiểm tra lại trước khi thanh toán tiếp.");
             }
@@ -346,8 +347,8 @@ public class PaymentServiceImpl implements PaymentService {
                     "Chỉ có thể hủy giao dịch đang ở trạng thái PENDING. Giao dịch hiện tại đang ở trạng thái "
                     + payment.getStatus() + ".");
         }
-        if (payment.getPaymentMethod() == PaymentMethod.Vnpay && !isVnpayOrderExpired(payment, LocalDateTime.now())) {
-            throw new BusinessRuleViolationException("Giao dịch VNPay đang chờ xác nhận từ cổng thanh toán.");
+        if (payment.getPaymentMethod() == PaymentMethod.Vnpay) {
+            throw new BusinessRuleViolationException("Kết quả VNPay cần được xác nhận từ cổng thanh toán hoặc đối chiếu bởi quản trị viên.");
         }
 
         payment.setStatus(PaymentStatus.FAILED);
@@ -421,8 +422,8 @@ public class PaymentServiceImpl implements PaymentService {
                         return ResponseEntity.ok("{\"RspCode\":\"02\",\"Message\":\"Order already confirmed\"}");
                     }
                 }
-                if (payment.getBooking() != null && (!canPayBookingDeposit(payment.getBooking())
-                        || paymentCustomRepository.sumSuccessfulAmountByBookingId(payment.getBooking().getId()).signum() > 0)) {
+                if (payment.getBooking() != null
+                        && paymentCustomRepository.sumSuccessfulAmountByBookingId(payment.getBooking().getId()).signum() > 0) {
                     payment.setStatus(PaymentStatus.FAILED);
                     paymentRepository.save(payment);
                     return ResponseEntity.ok("{\"RspCode\":\"02\",\"Message\":\"Order already confirmed\"}");
@@ -509,7 +510,7 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     private void confirmBookingDeposit(Booking booking) {
-        if (booking.getStatus() == BookingStatus.PENDING) {
+        if (booking.getStatus() == BookingStatus.PENDING && canPayBookingDeposit(booking)) {
             booking.setStatus(BookingStatus.CONFIRMED);
         }
     }
