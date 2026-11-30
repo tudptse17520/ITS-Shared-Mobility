@@ -3,14 +3,14 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { format, parseISO } from "date-fns";
-import { CheckCircleIcon, TrashIcon } from "@phosphor-icons/react/ssr";
+import { CheckCircleIcon } from "@phosphor-icons/react/ssr";
 import { DataTable } from "@/components/common/data-table";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SessionStatus, SESSION_STATUS_LABELS } from "@/constants/session-status";
 import type { RideSession } from "../types/ride-session.type";
-import { useDeleteSession, useUpdateSessionStatus } from "../hooks/use-ride-sessions";
+import { useConfirmCashFare } from "../hooks/use-ride-sessions";
 
 interface RideSessionTableProps {
   data: RideSession[];
@@ -50,9 +50,8 @@ export function RideSessionStatusBadge({ status }: { status: SessionStatus | str
 }
 
 export function RideSessionTable({ data, isLoading = false }: RideSessionTableProps) {
-  const [deleteTarget, setDeleteTarget] = useState<RideSession | null>(null);
-  const updateStatusMutation = useUpdateSessionStatus();
-  const deleteMutation = useDeleteSession();
+  const [cashTarget, setCashTarget] = useState<RideSession | null>(null);
+  const cashMutation = useConfirmCashFare();
 
   const columns = useMemo<ColumnDef<RideSession>[]>(
     () => [
@@ -151,13 +150,7 @@ export function RideSessionTable({ data, isLoading = false }: RideSessionTablePr
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={updateStatusMutation.isPending}
-                  onClick={() =>
-                    updateStatusMutation.mutate({
-                      id: item.id,
-                      status: SessionStatus.COMPLETED,
-                    })
-                  }
+                  onClick={() => setCashTarget(item)}
                   className="h-8 px-2.5 text-xs"
                   title="Xác nhận hoàn tất thu tiền mặt tại quầy"
                 >
@@ -165,21 +158,12 @@ export function RideSessionTable({ data, isLoading = false }: RideSessionTablePr
                   Xác nhận thu
                 </Button>
               )}
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setDeleteTarget(item)}
-                className="h-8 w-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                title="Xóa chuyến đi"
-              >
-                <TrashIcon className="h-4 w-4" />
-              </Button>
             </div>
           );
         },
       },
     ],
-    [updateStatusMutation],
+    [],
   );
 
   return (
@@ -189,21 +173,20 @@ export function RideSessionTable({ data, isLoading = false }: RideSessionTablePr
       </div>
 
       <ConfirmDialog
-        open={!!deleteTarget}
-        onClose={() => setDeleteTarget(null)}
+        open={!!cashTarget}
+        onClose={() => setCashTarget(null)}
         onConfirm={() => {
-          if (deleteTarget) {
-            deleteMutation.mutate(deleteTarget.id, {
-              onSuccess: () => setDeleteTarget(null),
+          if (cashTarget) {
+            cashMutation.mutate(cashTarget.id, {
+              onSuccess: () => setCashTarget(null),
             });
           }
         }}
-        title="Xác nhận xóa chuyến đi"
-        description={`Bạn có chắc chắn muốn xóa chuyến đi ${deleteTarget?.sessionCode ?? ""} không? Hành động này không thể hoàn tác.`}
-        confirmText="Xóa chuyến đi"
+        title="Xác nhận đã thu tiền mặt"
+        description={`Xác nhận đã thu đủ số tiền còn nợ của chuyến ${cashTarget?.sessionCode ?? ""}. Hệ thống sẽ ghi nhận giao dịch tiền mặt.`}
+        confirmText="Ghi nhận khoản thu"
         cancelText="Đóng"
-        variant="danger"
-        isLoading={deleteMutation.isPending}
+        isLoading={cashMutation.isPending}
       />
     </>
   );

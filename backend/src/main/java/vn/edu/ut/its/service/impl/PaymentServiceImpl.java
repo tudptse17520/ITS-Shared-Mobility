@@ -101,6 +101,14 @@ public class PaymentServiceImpl implements PaymentService {
         if (paymentMethod == PaymentMethod.Vnpay && !isVnpayAvailable()) {
             throw new BusinessRuleViolationException("VNPay Sandbox chưa được cấu hình.");
         }
+        if (paymentMethod == PaymentMethod.Vnpay && requestDTO.getAmount().compareTo(BigDecimal.valueOf(1000)) < 0) {
+            throw new BusinessRuleViolationException("Số tiền VNPay tối thiểu là 1.000đ. Có thể dùng tiền mặt.");
+        }
+        String cashRequestKey = paymentMethod == PaymentMethod.Cash && request != null
+                ? request.getHeader("Idempotency-Key") : null;
+        if (cashRequestKey != null && !cashRequestKey.matches("[a-z0-9][a-z0-9._:-]{0,99}")) {
+            throw new BusinessRuleViolationException("Idempotency-Key phải có 1–100 ký tự chữ thường, số hoặc dấu . _ : -.");
+        }
 
         RideSession rideSession = null;
         Booking booking = null;
@@ -116,6 +124,12 @@ public class PaymentServiceImpl implements PaymentService {
                     userRepository,
                     "Bạn không có quyền thanh toán cho chuyến đi của người dùng khác.");
 
+            if (cashRequestKey != null) {
+                var previous = paymentRepository.findByRideSession_IdAndCashRequestKey(rideSession.getId(), cashRequestKey);
+                if (previous.isPresent()) {
+                    return replayCashPayment(previous.get(), requestDTO);
+                }
+            }
             if (feeType == FeeType.RIDE_FEE) {
                 validateOverpayment(requestDTO.getAmount(), rideSession);
             }
@@ -130,6 +144,12 @@ public class PaymentServiceImpl implements PaymentService {
                     userRepository,
                     "Bạn không có quyền thanh toán cho lượt đặt giữ của người dùng khác.");
 
+            if (cashRequestKey != null) {
+                var previous = paymentRepository.findByBooking_IdAndCashRequestKey(booking.getId(), cashRequestKey);
+                if (previous.isPresent()) {
+                    return replayCashPayment(previous.get(), requestDTO);
+                }
+            }
             validateBookingDeposit(requestDTO.getAmount(), booking);
             pending = paymentRepository.findByBooking_IdAndStatus(booking.getId(), PaymentStatus.PENDING);
         }
@@ -159,6 +179,7 @@ public class PaymentServiceImpl implements PaymentService {
         Payment payment = Payment.builder()
                 .amount(requestDTO.getAmount())
                 .paymentMethod(paymentMethod)
+                .cashRequestKey(cashRequestKey)
                 .feeType(feeType)
                 .rideSession(rideSession)
                 .booking(booking)
@@ -183,6 +204,13 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         return responseDTO;
+    }
+
+    private PaymentResponseDTO replayCashPayment(Payment payment, PaymentRequestDTO request) {
+        if (payment.getAmount().compareTo(request.getAmount()) != 0 || payment.getFeeType() != request.getFeeType()) {
+            throw new vn.edu.ut.its.exception.ConflictException("Idempotency-Key đã được dùng cho nội dung thanh toán khác.");
+        }
+        return mapToResponseDTO(payment);
     }
 
     // ==================== GET - Danh sách giao dịch ====================
@@ -272,17 +300,14 @@ public class PaymentServiceImpl implements PaymentService {
             sumPaid = sumPaid.add(paymentCustomRepository.sumSuccessfulAmountByBookingId(session.getBooking().getId()));
         }
 
-        BigDecimal remainingDebt = totalFee.subtract(sumPaid);
-        if (remainingDebt.compareTo(BigDecimal.ZERO) < 0) {
-            remainingDebt = BigDecimal.ZERO;
-        }
+        BigDecimal remainingDebt = totalFee.subtract(sumPaid).max(BigDecimal.ZERO);
 
         return vn.edu.ut.its.dto.response.PaymentDebtResponseDTO.builder()
                 .sessionId(session.getId())
                 .totalFee(totalFee)
                 .paidFee(sumPaid)
                 .remainingFee(remainingDebt)
-                .vnpayAvailable(isVnpayAvailable())
+                .vnpayAvailable(isVnpayAvailable() && remainingDebt.compareTo(BigDecimal.valueOf(1000)) >= 0)
                 .build();
     }
 

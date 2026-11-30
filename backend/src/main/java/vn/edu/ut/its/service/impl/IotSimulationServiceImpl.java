@@ -9,6 +9,7 @@ import vn.edu.ut.its.entity.RideSession;
 import vn.edu.ut.its.entity.Vehicle;
 import vn.edu.ut.its.entity.VehicleTelemetryLog;
 import vn.edu.ut.its.exception.BusinessRuleViolationException;
+import vn.edu.ut.its.exception.ConflictException;
 import vn.edu.ut.its.exception.ResourceNotFoundException;
 import vn.edu.ut.its.repository.RideSessionRepository;
 import vn.edu.ut.its.repository.UserRepository;
@@ -16,6 +17,7 @@ import vn.edu.ut.its.repository.VehicleRepository;
 import vn.edu.ut.its.repository.VehicleTelemetryLogRepository;
 import vn.edu.ut.its.security.SecurityUtils;
 import vn.edu.ut.its.service.IotSimulationService;
+import vn.edu.ut.its.service.FleetStationLocator;
 import vn.edu.ut.its.service.RuntimeConfigProvider;
 import vn.edu.ut.its.service.SharedMobilityService;
 import vn.edu.ut.its.service.SseEmitterManager;
@@ -25,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
@@ -41,6 +44,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
     private final VehicleTelemetryLogRepository telemetryLogRepository;
     private final UserRepository userRepository;
     private final RuntimeConfigProvider runtimeConfigProvider;
+    private final FleetStationLocator fleetStationLocator;
     private final SharedMobilityService sharedMobilityService;
     private final SseEmitterManager sseEmitterManager;
 
@@ -48,6 +52,33 @@ public class IotSimulationServiceImpl implements IotSimulationService {
     public TelemetryLogResponseDTO ingestTelemetry(IotTelemetryRequestDTO request) {
         Vehicle vehicle = vehicleRepository.findByIdForUpdate(request.getVehicleId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện với ID: " + request.getVehicleId()));
+        validateCoordinates(request.getLatitude(), request.getLongitude());
+        if (request.getBatteryLevel() != null) {
+            validateBattery(request.getBatteryLevel());
+        }
+        if (request.getSpeedKmh() != null && (!Double.isFinite(request.getSpeedKmh()) || request.getSpeedKmh() < 0)) {
+            throw new BusinessRuleViolationException("Tốc độ phải là số hữu hạn không âm.");
+        }
+
+        RideSession activeSession = rideSessionRepository
+                .findFirstByVehicle_IdAndStatusAndEndedAtIsNullOrderByStartedAtDesc(vehicle.getId(), RideSessionStatus.IN_PROGRESS)
+                .orElse(null);
+        boolean inUse = activeSession != null;
+        if (isFleetStatus(vehicle, "IN_USE") != inUse) {
+            throw new ConflictException("Trạng thái xe và chuyến đi chưa đồng bộ.");
+        }
+
+        if (request.getLockStatus() != null) {
+            String reportedLock = request.getLockStatus().trim().toUpperCase(Locale.ROOT);
+            if (!"LOCKED".equals(reportedLock) && !"UNLOCKED".equals(reportedLock)) {
+                throw new BusinessRuleViolationException("Trạng thái khóa chỉ nhận LOCKED hoặc UNLOCKED.");
+            }
+            String expectedLock = inUse ? "UNLOCKED" : "LOCKED";
+            if (!isFleetStatus(vehicle, "MAINTENANCE") && !expectedLock.equals(reportedLock)) {
+                throw new ConflictException("Trạng thái khóa không phù hợp với trạng thái thuê xe.");
+            }
+            vehicle.setLockStatus(reportedLock);
+        }
 
         double prevLat = vehicle.getLatitude() != null ? vehicle.getLatitude() : request.getLatitude();
         double prevLng = vehicle.getLongitude() != null ? vehicle.getLongitude() : request.getLongitude();
@@ -55,30 +86,22 @@ public class IotSimulationServiceImpl implements IotSimulationService {
 
         vehicle.setLatitude(request.getLatitude());
         vehicle.setLongitude(request.getLongitude());
+        if (inUse) {
+            vehicle.setCurrentStationId(null);
+        } else if (stepKm > 0 || vehicle.getCurrentStationId() == null) {
+            vehicle.setCurrentStationId(fleetStationLocator.locate(request.getLatitude(), request.getLongitude(), null));
+        }
 
         int currentBattery = vehicle.getBatteryLevel() != null ? vehicle.getBatteryLevel() : 100;
         int newBattery;
         if (request.getBatteryLevel() != null) {
-            newBattery = Math.max(0, Math.min(100, request.getBatteryLevel()));
+            newBattery = request.getBatteryLevel();
         } else {
             int drain = stepKm > 0.05 ? Math.max(1, (int) Math.round(stepKm * 3)) : 0;
-            newBattery = Math.max(5, currentBattery - drain);
+            newBattery = Math.max(0, currentBattery - drain);
         }
-        vehicle.setBatteryLevel(newBattery);
-
-        if (request.getLockStatus() != null && !request.getLockStatus().isBlank()) {
-            vehicle.setLockStatus(request.getLockStatus().trim().toUpperCase());
-        }
-
-        int lowBatteryThreshold = runtimeConfigProvider.getLowBatteryThreshold();
-        if (newBattery < lowBatteryThreshold && "AVAILABLE".equalsIgnoreCase(vehicle.getFleetStatus())) {
-            vehicle.setFleetStatus("LOW_BATTERY");
-        }
+        updateBattery(vehicle, newBattery);
         vehicleRepository.save(vehicle);
-
-        RideSession activeSession = rideSessionRepository
-                .findFirstByVehicle_IdAndStatusAndEndedAtIsNullOrderByStartedAtDesc(vehicle.getId(), RideSessionStatus.IN_PROGRESS)
-                .orElse(null);
 
         if (activeSession != null && stepKm > 0.001 && stepKm < 50.0) {
             double totalDist = (activeSession.getDistanceKm() != null ? activeSession.getDistanceKm() : 0.0) + stepKm;
@@ -92,7 +115,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .batteryLevel(newBattery)
-                .speedKmh(request.getSpeedKmh() != null ? request.getSpeedKmh() : 18.5)
+                .speedKmh(request.getSpeedKmh() != null ? request.getSpeedKmh() : 0.0)
                 .lockStatus(vehicle.getLockStatus())
                 .recordedAt(LocalDateTime.now())
                 .build();
@@ -116,7 +139,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
                 userRepository,
                 "Bạn không có quyền mô phỏng GPS cho chuyến đi của người dùng khác.");
 
-        if (session.getEndedAt() != null) {
+        if (session.getEndedAt() != null || session.getStatus() != RideSessionStatus.IN_PROGRESS) {
             throw new BusinessRuleViolationException("Chuyến đi đã kết thúc, không thể mô phỏng di chuyển tiếp.");
         }
 
@@ -135,7 +158,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
         double nextLng = Math.round((currentLng + deltaLng) * 1000000.0) / 1000000.0;
 
         int currentBat = vehicle.getBatteryLevel() != null ? vehicle.getBatteryLevel() : 100;
-        int nextBat = Math.max(10, currentBat - ThreadLocalRandom.current().nextInt(1, 3));
+        int nextBat = Math.max(0, currentBat - ThreadLocalRandom.current().nextInt(1, 3));
         double speed = Math.round(ThreadLocalRandom.current().nextDouble(16.0, 32.0) * 10.0) / 10.0;
 
         ingestTelemetry(IotTelemetryRequestDTO.builder()
@@ -155,39 +178,39 @@ public class IotSimulationServiceImpl implements IotSimulationService {
         Vehicle vehicle = vehicleRepository.findByIdForUpdate(vehicleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phương tiện với ID: " + vehicleId));
 
-        String cmd = request.getCommand().trim().toUpperCase();
+        String cmd = request.getCommand().trim().toUpperCase(Locale.ROOT);
+        boolean inUse = isFleetStatus(vehicle, "IN_USE")
+                || rideSessionRepository.existsByVehicle_IdAndEndedAtIsNull(vehicleId);
+        boolean reserved = isFleetStatus(vehicle, "RESERVED");
+        if (inUse || (reserved && List.of("UNLOCK", "MAINTENANCE", "SET_AVAILABLE", "MOVE_GPS").contains(cmd))) {
+            throw new ConflictException("Lệnh bị chặn khi xe đang chạy hoặc đang được giữ.");
+        }
         switch (cmd) {
-            case "UNLOCK" -> vehicle.setLockStatus("UNLOCKED");
-            case "LOCK" -> vehicle.setLockStatus("LOCKED");
-            case "RECHARGE_100" -> {
-                vehicle.setBatteryLevel(100);
-                if ("LOW_BATTERY".equalsIgnoreCase(vehicle.getFleetStatus())) {
-                    vehicle.setFleetStatus("AVAILABLE");
+            case "UNLOCK" -> {
+                if (!isFleetStatus(vehicle, "MAINTENANCE")) {
+                    throw new ConflictException("Chỉ có thể mở khóa thủ công khi xe đang bảo trì.");
                 }
+                vehicle.setLockStatus("UNLOCKED");
             }
+            case "LOCK" -> vehicle.setLockStatus("LOCKED");
+            case "RECHARGE_100" -> updateBattery(vehicle, 100);
             case "SET_BATTERY" -> {
-                int lowBatteryThreshold = runtimeConfigProvider.getLowBatteryThreshold();
-                int bat = request.getBatteryLevel() != null ? Math.max(0, Math.min(100, request.getBatteryLevel())) : 50;
-                vehicle.setBatteryLevel(bat);
-                if (bat < lowBatteryThreshold && "AVAILABLE".equalsIgnoreCase(vehicle.getFleetStatus())) {
-                    vehicle.setFleetStatus("LOW_BATTERY");
-                } else if (bat >= lowBatteryThreshold && "LOW_BATTERY".equalsIgnoreCase(vehicle.getFleetStatus())) {
-                    vehicle.setFleetStatus("AVAILABLE");
-                }
+                validateBattery(request.getBatteryLevel());
+                updateBattery(vehicle, request.getBatteryLevel());
             }
             case "MAINTENANCE" -> {
                 vehicle.setFleetStatus("MAINTENANCE");
                 vehicle.setLockStatus("LOCKED");
             }
             case "SET_AVAILABLE" -> {
-                vehicle.setFleetStatus("AVAILABLE");
+                vehicle.setFleetStatus(runtimeConfigProvider.getParkedFleetStatus(vehicle.getBatteryLevel()));
                 vehicle.setLockStatus("LOCKED");
             }
             case "MOVE_GPS" -> {
-                if (request.getLatitude() != null && request.getLongitude() != null) {
-                    vehicle.setLatitude(request.getLatitude());
-                    vehicle.setLongitude(request.getLongitude());
-                }
+                validateCoordinates(request.getLatitude(), request.getLongitude());
+                vehicle.setLatitude(request.getLatitude());
+                vehicle.setLongitude(request.getLongitude());
+                vehicle.setCurrentStationId(fleetStationLocator.locate(request.getLatitude(), request.getLongitude(), null));
             }
             default -> throw new BusinessRuleViolationException("Lệnh điều khiển IoT không hợp lệ: " + cmd);
         }
@@ -210,6 +233,29 @@ public class IotSimulationServiceImpl implements IotSimulationService {
                 .filter(v -> v.getId().equals(vehicleId))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private static boolean isFleetStatus(Vehicle vehicle, String status) {
+        return status.equalsIgnoreCase(vehicle.getFleetStatus());
+    }
+
+    private void updateBattery(Vehicle vehicle, int battery) {
+        vehicle.setBatteryLevel(battery);
+        if (isFleetStatus(vehicle, "AVAILABLE") || isFleetStatus(vehicle, "LOW_BATTERY")) {
+            vehicle.setFleetStatus(runtimeConfigProvider.getParkedFleetStatus(battery));
+        }
+    }
+
+    private static void validateBattery(Integer battery) {
+        if (battery == null || battery < 0 || battery > 100) {
+            throw new BusinessRuleViolationException("Mức pin phải nằm trong khoảng 0 đến 100.");
+        }
+    }
+
+    private static void validateCoordinates(Double lat, Double lng) {
+        if (!GeoUtils.isValidCoordinatePair(lat, lng)) {
+            throw new BusinessRuleViolationException("Cần cung cấp cặp vĩ độ và kinh độ hợp lệ.");
+        }
     }
 
     @Override
@@ -244,6 +290,7 @@ public class IotSimulationServiceImpl implements IotSimulationService {
         payload.put("batteryLevel", v.getBatteryLevel());
         payload.put("lockStatus", v.getLockStatus());
         payload.put("fleetStatus", v.getFleetStatus());
+        payload.put("currentStationId", v.getCurrentStationId());
         payload.put("speedKmh", speedKmh);
         payload.put("sessionId", session != null ? session.getId() : null);
         payload.put("distanceKm", session != null ? session.getDistanceKm() : null);

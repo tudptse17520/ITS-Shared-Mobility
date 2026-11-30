@@ -49,6 +49,15 @@ public class RideSession {
     @Column(name = "total_fee", precision = 10, scale = 2)
     private BigDecimal totalFee;
 
+    @Column(name = "fare_unlock_fee", precision = 10, scale = 2)
+    private BigDecimal fareUnlockFee;
+
+    @Column(name = "fare_hourly_rate", precision = 10, scale = 2)
+    private BigDecimal fareHourlyRate;
+
+    @Column(name = "fare_distance_rate", precision = 14, scale = 4)
+    private BigDecimal fareDistanceRate;
+
     @Column(name = "start_latitude")
     private Double startLatitude;
 

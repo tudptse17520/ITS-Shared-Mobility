@@ -22,7 +22,7 @@
             <mxPoint x="293" y="746" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="participant-3" value="&lt;b&gt;SQL Server&lt;/b&gt;&lt;br&gt;Xe và chuyến đi" style="rounded=0;whiteSpace=wrap;html=1;fontSize=16;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;" vertex="1" parent="1">
+        <mxCell id="participant-3" value="&lt;b&gt;Cơ sở dữ liệu&lt;/b&gt;&lt;br&gt;SQL Server / PostgreSQL" style="rounded=0;whiteSpace=wrap;html=1;fontSize=15;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;" vertex="1" parent="1">
           <mxGeometry x="406" y="10" width="168" height="51" as="geometry" />
         </mxCell>
         <mxCell id="lifeline-3" style="html=1;strokeColor=#000000;strokeWidth=1;endArrow=none;endFill=1;dashed=1;" edge="1" parent="1">
@@ -55,7 +55,7 @@
             <mxPoint x="293" y="100" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="subscribe-label" value="1. GET /iot/stream?token=…" style="text;html=1;align=center;verticalAlign=bottom;whiteSpace=wrap;fontSize=15;labelBackgroundColor=#ffffff;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
+        <mxCell id="subscribe-label" value="1. GET /iot/stream · Authorization: Bearer JWT" style="text;html=1;align=center;verticalAlign=bottom;whiteSpace=wrap;fontSize=15;labelBackgroundColor=#ffffff;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
           <mxGeometry x="296" y="81" width="388" height="17" as="geometry" />
         </mxCell>
         <mxCell id="start" style="html=1;strokeColor=#000000;strokeWidth=1;endArrow=blockThin;endFill=1;" edge="1" parent="1">
@@ -73,7 +73,7 @@
             <mxPoint x="490" y="211" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="persist-start-label" value="Khóa bản ghi xe, lưu&lt;br&gt;IN_USE và UNLOCKED" style="text;html=1;align=center;verticalAlign=bottom;whiteSpace=wrap;fontSize=15;labelBackgroundColor=#ffffff;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
+        <mxCell id="persist-start-label" value="Khóa xe, ghi đơn giá&lt;br&gt;IN_USE và UNLOCKED" style="text;html=1;align=center;verticalAlign=bottom;whiteSpace=wrap;fontSize=15;labelBackgroundColor=#ffffff;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
           <mxGeometry x="296" y="175" width="191" height="34" as="geometry" />
         </mxCell>
         <mxCell id="publish-start" style="html=1;strokeColor=#000000;strokeWidth=1;endArrow=blockThin;endFill=1;dashed=1;" edge="1" parent="1">
@@ -142,7 +142,7 @@
             <mxPoint x="490" y="548" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="persist-end-label" value="Gán trạm trả, khóa xe&lt;br&gt;và lưu cước" style="text;html=1;align=center;verticalAlign=bottom;whiteSpace=wrap;fontSize=15;labelBackgroundColor=#ffffff;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
+        <mxCell id="persist-end-label" value="Lưu GPS và cước, khóa xe&lt;br&gt;Gán trạm trong 300 m" style="text;html=1;align=center;verticalAlign=bottom;whiteSpace=wrap;fontSize=15;labelBackgroundColor=#ffffff;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
           <mxGeometry x="296" y="512" width="191" height="34" as="geometry" />
         </mxCell>
         <mxCell id="publish-end" style="html=1;strokeColor=#000000;strokeWidth=1;endArrow=blockThin;endFill=1;dashed=1;" edge="1" parent="1">

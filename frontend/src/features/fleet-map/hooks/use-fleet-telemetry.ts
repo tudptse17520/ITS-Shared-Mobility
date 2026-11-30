@@ -6,7 +6,9 @@ import type { FleetVehicleItem } from "@/services/mobility.service";
 import { getCookie } from "@/utils/storage";
 
 export type FleetUpdate = Pick<FleetVehicleItem, "id"> &
-  Partial<Pick<FleetVehicleItem, "latitude" | "longitude" | "batteryLevel" | "lockStatus" | "fleetStatus">>;
+  Partial<Pick<FleetVehicleItem, "latitude" | "longitude" | "batteryLevel" | "lockStatus" | "fleetStatus" | "currentStationId">>;
+
+type FleetConnection = "connecting" | "live" | "retrying" | "unauthorized";
 
 function readFleetUpdate(frame: string): FleetUpdate | null {
   const lines = frame.split(/\r?\n/);
@@ -15,40 +17,49 @@ function readFleetUpdate(frame: string): FleetUpdate | null {
   }
   const payload = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
   try {
-    const { vehicleId, latitude, longitude, batteryLevel, lockStatus, fleetStatus } = JSON.parse(payload);
+    const { vehicleId, latitude, longitude, batteryLevel, lockStatus, fleetStatus, currentStationId } = JSON.parse(payload);
     if (typeof vehicleId !== "number") return null;
-    return { id: vehicleId, latitude, longitude, batteryLevel, lockStatus, fleetStatus };
+    return { id: vehicleId, latitude, longitude, batteryLevel, lockStatus, fleetStatus, currentStationId };
   } catch {
     return null;
   }
 }
 
 export function useFleetTelemetry(onUpdate: (update: FleetUpdate | null) => void) {
-  const [connected, setConnected] = useState(false);
+  const [connection, setConnection] = useState<FleetConnection>("connecting");
 
   useEffect(() => {
-    const token = getCookie("access_token");
-    if (!token) return;
-
-    const controller = new AbortController();
+    let disposed = false;
+    let controller: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const connect = async () => {
+      const token = getCookie("access_token");
+      if (!token) {
+        setConnection("unauthorized");
+        return;
+      }
+      controller = new AbortController();
+      const signal = controller.signal;
+      const abort = controller.abort.bind(controller);
+      let timeout = setTimeout(abort, 55000);
       let reconnect = true;
       try {
         const response = await fetch(`${API_BASE_URL.replace(/\/$/, "")}/iot/stream`, {
           headers: { Accept: "text/event-stream", Authorization: `Bearer ${token}` },
           cache: "no-store",
-          signal: controller.signal,
+          signal,
         });
         if (response.status === 401 || response.status === 403) {
           reconnect = false;
+          if (!disposed) setConnection("unauthorized");
           return;
         }
         if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
           return;
         }
 
-        setConnected(true);
+        if (disposed) return;
+        setConnection("live");
         onUpdate(null);
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let partial = "";
@@ -56,6 +67,8 @@ export function useFleetTelemetry(onUpdate: (update: FleetUpdate | null) => void
           while (true) {
             const chunk = await reader.read();
             if (chunk.done) break;
+            clearTimeout(timeout);
+            timeout = setTimeout(abort, 55000);
             const frames = (partial + chunk.value).split(/\r?\n\r?\n/);
             partial = frames.pop() ?? "";
             if (partial.length > 65536) break;
@@ -71,19 +84,21 @@ export function useFleetTelemetry(onUpdate: (update: FleetUpdate | null) => void
       } catch {
         // The pages keep their polling fallback while the stream reconnects.
       } finally {
-        if (!controller.signal.aborted) {
-          setConnected(false);
-          if (reconnect) timer = setTimeout(() => void connect(), 5000);
+        clearTimeout(timeout);
+        if (!disposed && reconnect) {
+          setConnection("retrying");
+          timer = setTimeout(() => void connect(), 5000);
         }
       }
     };
 
     void connect();
     return () => {
-      controller.abort();
+      disposed = true;
+      controller?.abort();
       clearTimeout(timer);
     };
   }, [onUpdate]);
 
-  return connected;
+  return connection;
 }

@@ -1,6 +1,5 @@
 import axiosClient from "@/lib/axios-client";
 import type {
-  RideSession,
   SessionFilterParams,
   SessionListResponse,
 } from "@/features/ride-sessions/types/ride-session.type";
@@ -20,12 +19,4 @@ export const sessionService = {
     return data;
   },
 
-  updateSessionStatus: async (id: number, status: string): Promise<RideSession> => {
-    const { data } = await axiosClient.patch<RideSession>(`${SESSION_API}/${id}/status`, { status });
-    return data;
-  },
-
-  deleteSession: async (id: number): Promise<void> => {
-    await axiosClient.delete(`${SESSION_API}/${id}`);
-  },
 };

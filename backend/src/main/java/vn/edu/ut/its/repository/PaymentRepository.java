@@ -31,6 +31,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     List<Payment> findByBooking_IdAndStatus(Long bookingId, PaymentStatus status);
 
+    Optional<Payment> findByRideSession_IdAndCashRequestKey(Long rideSessionId, String cashRequestKey);
+
+    Optional<Payment> findByBooking_IdAndCashRequestKey(Long bookingId, String cashRequestKey);
+
     @org.springframework.data.jpa.repository.Query("""
             SELECT DISTINCT p FROM Payment p
             LEFT JOIN FETCH p.rideSession rs

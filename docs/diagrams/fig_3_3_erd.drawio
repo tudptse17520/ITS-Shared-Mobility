@@ -456,7 +456,7 @@
           <mxGeometry x="34" y="0" width="236" height="20" as="geometry" />
         </mxCell>
         <mxCell id="tbl_ride_session" value="ride_session (Chuyến đi)" style="shape=table;startSize=28;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;fontSize=12;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">
-          <mxGeometry x="790" y="450" width="290" height="328" as="geometry" />
+          <mxGeometry x="790" y="450" width="290" height="388" as="geometry" />
         </mxCell>
         <mxCell id="tbl_ride_session_r0" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=1;strokeColor=#000000;" vertex="1" parent="tbl_ride_session">
           <mxGeometry x="0" y="28" width="290" height="20" as="geometry" />
@@ -591,6 +591,33 @@
           <mxGeometry x="0" y="0" width="34" height="20" as="geometry" />
         </mxCell>
         <mxCell id="tbl_ride_session_r14_c" value="status" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;spacingLeft=6;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontStyle=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r14">
+          <mxGeometry x="34" y="0" width="256" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r15" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session">
+          <mxGeometry x="0" y="328" width="290" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r15_k" value="" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=1;fontStyle=1;overflow=hidden;whiteSpace=wrap;html=1;fontSize=10;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r15">
+          <mxGeometry x="0" y="0" width="34" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r15_c" value="fare_unlock_fee (V2)" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;spacingLeft=6;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontStyle=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r15">
+          <mxGeometry x="34" y="0" width="256" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r16" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session">
+          <mxGeometry x="0" y="348" width="290" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r16_k" value="" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=1;fontStyle=1;overflow=hidden;whiteSpace=wrap;html=1;fontSize=10;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r16">
+          <mxGeometry x="0" y="0" width="34" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r16_c" value="fare_hourly_rate (V2)" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;spacingLeft=6;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontStyle=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r16">
+          <mxGeometry x="34" y="0" width="256" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r17" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session">
+          <mxGeometry x="0" y="368" width="290" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r17_k" value="" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=1;fontStyle=1;overflow=hidden;whiteSpace=wrap;html=1;fontSize=10;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r17">
+          <mxGeometry x="0" y="0" width="34" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_ride_session_r17_c" value="fare_distance_rate (V2)" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;spacingLeft=6;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontStyle=0;strokeColor=#000000;" vertex="1" parent="tbl_ride_session_r17">
           <mxGeometry x="34" y="0" width="256" height="20" as="geometry" />
         </mxCell>
         <mxCell id="tbl_station_zone" value="station_zone (Khu vực)" style="shape=table;startSize=28;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;fontSize=12;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">
@@ -738,7 +765,7 @@
           <mxGeometry x="34" y="0" width="226" height="20" as="geometry" />
         </mxCell>
         <mxCell id="tbl_payment" value="payment" style="shape=table;startSize=28;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;fontSize=12;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">
-          <mxGeometry x="400" y="850" width="270" height="188" as="geometry" />
+          <mxGeometry x="400" y="850" width="270" height="208" as="geometry" />
         </mxCell>
         <mxCell id="tbl_payment_r0" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=1;strokeColor=#000000;" vertex="1" parent="tbl_payment">
           <mxGeometry x="0" y="28" width="270" height="20" as="geometry" />
@@ -810,6 +837,15 @@
           <mxGeometry x="0" y="0" width="34" height="20" as="geometry" />
         </mxCell>
         <mxCell id="tbl_payment_r7_c" value="status" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;spacingLeft=6;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontStyle=0;strokeColor=#000000;" vertex="1" parent="tbl_payment_r7">
+          <mxGeometry x="34" y="0" width="236" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_payment_r8" value="" style="shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;top=0;left=0;right=0;bottom=0;strokeColor=#000000;" vertex="1" parent="tbl_payment">
+          <mxGeometry x="0" y="188" width="270" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_payment_r8_k" value="" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=1;fontStyle=1;overflow=hidden;whiteSpace=wrap;html=1;fontSize=10;strokeColor=#000000;" vertex="1" parent="tbl_payment_r8">
+          <mxGeometry x="0" y="0" width="34" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="tbl_payment_r8_c" value="cash_request_key (V3)" style="shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;align=left;spacingLeft=6;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontStyle=0;strokeColor=#000000;" vertex="1" parent="tbl_payment_r8">
           <mxGeometry x="34" y="0" width="236" height="20" as="geometry" />
         </mxCell>
         <mxCell id="tbl_feedback" value="feedback" style="shape=table;startSize=28;container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;fontSize=12;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">
