@@ -214,7 +214,7 @@ fun ActiveRideScreen(
             ) {
                 Icon(Icons.Outlined.NearMe, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Thử di chuyển 300 m")
+                Text("Mô phỏng di chuyển")
             }
             // Nút báo cáo sự cố chuyến đi
             TextButton(
