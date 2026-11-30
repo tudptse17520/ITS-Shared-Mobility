@@ -9,6 +9,9 @@ import lombok.Getter;
 @Getter
 public class VnpayConfig {
 
+    @Value("${vnpay.enabled}")
+    private boolean enabled;
+
     @Value("${vnpay.tmn-code}")
     private String vnpTmnCode;
 

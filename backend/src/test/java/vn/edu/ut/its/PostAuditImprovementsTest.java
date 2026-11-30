@@ -39,6 +39,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "its.demo.seed=true",
         "app.security.require-auth=true",
+        "vnpay.enabled=true",
+        "vnpay.tmn-code=TESTTMN1",
         "vnpay.hash-secret=ITS_AUDIT_TEST_SECRET_KEY_2026"
 })
 @AutoConfigureMockMvc

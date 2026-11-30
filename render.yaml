@@ -30,8 +30,10 @@ services:
         value: "https://its-shared-mobility.web.app,https://its-shared-mobility.vercel.app"
       - key: ITS_DEMO_SEED
         value: "false"
+      - key: VNPAY_ENABLED
+        value: "false"
       - key: VNPAY_TMN_CODE
-        value: "2XKCYOIK"
+        sync: false
       - key: VNPAY_HASH_SECRET
         sync: false
       - key: VNPAY_RETURN_URL

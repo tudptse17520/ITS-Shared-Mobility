@@ -99,7 +99,7 @@ public class PaymentServiceImpl implements PaymentService {
             throw new BusinessRuleViolationException("Phương thức thanh toán được hỗ trợ: tiền mặt hoặc VNPay.");
         }
         if (paymentMethod == PaymentMethod.Vnpay && !isVnpayAvailable()) {
-            throw new BusinessRuleViolationException("VNPay Sandbox chưa được cấu hình.");
+            throw new BusinessRuleViolationException("VNPay Sandbox hiện không khả dụng.");
         }
         if (paymentMethod == PaymentMethod.Vnpay && requestDTO.getAmount().compareTo(BigDecimal.valueOf(1000)) < 0) {
             throw new BusinessRuleViolationException("Số tiền VNPay tối thiểu là 1.000đ. Có thể dùng tiền mặt.");
@@ -656,9 +656,11 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     private boolean isVnpayAvailable() {
-        return vnpayConfig.getSecretKey() != null && !vnpayConfig.getSecretKey().isBlank()
+        return vnpayConfig.isEnabled()
+                && vnpayConfig.getSecretKey() != null && !vnpayConfig.getSecretKey().isBlank()
                 && vnpayConfig.getVnpTmnCode() != null && !vnpayConfig.getVnpTmnCode().isBlank()
-                && vnpayConfig.getVnpReturnUrl() != null && !vnpayConfig.getVnpReturnUrl().isBlank();
+                && vnpayConfig.getVnpReturnUrl() != null && !vnpayConfig.getVnpReturnUrl().isBlank()
+                && vnpayConfig.getVnpPayUrl() != null && !vnpayConfig.getVnpPayUrl().isBlank();
     }
 
     private boolean isVnpayOrderExpired(Payment payment, LocalDateTime now) {
