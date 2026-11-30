@@ -48,6 +48,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var isLoadingHistory by mutableStateOf(false)
         private set
+    var isLoadingProfile by mutableStateOf(false)
+        private set
 
     var isLoading by mutableStateOf(false)
         private set
@@ -158,6 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() {
         isAuthenticated = false
         isMobilityStateReady = false
+        isLoadingProfile = false
         viewModelScope.coroutineContext.cancelChildren()
         sessionManager.clearToken()
         RetrofitClient.authToken = null
@@ -173,6 +176,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         vehicles = emptyList()
         rideHistory = emptyList()
         clearMessages()
+    }
+
+    fun refreshProfile() {
+        if (!isAuthenticated || isLoadingProfile) return
+        viewModelScope.launch {
+            isLoadingProfile = true
+            try {
+                val res = RetrofitClient.api.getMe()
+                if (res.isSuccessful && res.body() != null) {
+                    currentUser = res.body()
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            } finally {
+                isLoadingProfile = false
+            }
+        }
     }
 
     fun loadInitialData() {
