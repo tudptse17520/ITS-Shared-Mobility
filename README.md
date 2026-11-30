@@ -7,6 +7,13 @@ Hệ thống quản lý chia sẻ phương tiện giao thông thông minh (**Int
 
 ---
 
+## ITS Mobility v1.0.0 – Academic Demo Release
+
+- [Tải APK đã ký](https://github.com/tudptse17520/ITS-Shared-Mobility/releases/download/v1.0.0/ITS-Mobility-v1.0.0.apk) · [Ghi chú phát hành và SHA-256](https://github.com/tudptse17520/ITS-Shared-Mobility/releases/tag/v1.0.0) · [Cổng demo](https://its-shared-mobility.web.app/).
+- Mở APK trên Android 8.0 trở lên và cho phép nguồn tải cài ứng dụng nếu được hỏi. Dùng tài khoản USER có sẵn `user`, `thanh.tu`, `hoang.nam` hoặc `minh.nguyet`. Nhận mật khẩu qua nhóm đồ án. APK dùng API HTTPS trên Render và có thể mất thêm thời gian phản hồi khi Render khởi động từ trạng thái ngủ.
+- Bản debug và bản release dùng cùng Application ID và khác chữ ký. Dùng thiết bị thử riêng nếu cần giữ dữ liệu cục bộ của bản debug.
+- Đây là bản mô phỏng học thuật. VNPay Sandbox tạm dừng do bộ thông tin xác thực đã hết hạn. Phạm vi demo gồm bản đồ, xe, đặt giữ và mô phỏng chuyến đi.
+
 ## Cấu trúc thư mục
 
 ```text
@@ -33,7 +40,7 @@ ITS-Shared-Mobility/
 - Các biến môi trường quan trọng:
   - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` cấu hình kết nối. Với PostgreSQL, đặt `DB_DRIVER=org.postgresql.Driver`. Flyway tạo lược đồ trên DB trống và Hibernate kiểm tra lược đồ khi khởi động.
   - `JWT_SECRET`: Khóa bí mật JWT (tối thiểu 32 ký tự).
-  - `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`: Cấu hình cổng thanh toán VNPay Sandbox (không có giá trị mặc định nhạy cảm trong source).
+  - `VNPAY_ENABLED=false` tắt VNPay Sandbox. Khi đã có thông tin hợp lệ, đặt `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET`, cấu hình `VNPAY_PAY_URL` và `VNPAY_RETURN_URL` theo mẫu, đăng ký IPN tại `/api/v1/payments/vnpay-ipn` trên API HTTPS tương ứng, rồi bật `VNPAY_ENABLED=true` và khởi động lại backend. [Đặc tả VNPay Sandbox](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html).
   - `APP_SECURITY_REQUIRE_AUTH` (mặc định `true`): Giữ xác thực JWT cho API và các luồng SSE được bảo vệ.
   - Đặt `ITS_DEMO_SEED=true` và `ITS_DEMO_PASSWORD` dài ít nhất 12 ký tự để khởi tạo DB demo trống. Seed tự bỏ qua DB đã có dữ liệu.
 - Chạy Backend & bộ kiểm thử:
