@@ -51,7 +51,10 @@ interface ItsApiService {
     suspend fun simulateRideStep(@Path("sessionId") sessionId: Long): Response<RideSessionDto>
 
     @POST("payments")
-    suspend fun createPayment(@Body request: PaymentRequestDto): Response<PaymentResponseDto>
+    suspend fun createPayment(
+        @Body request: PaymentRequestDto,
+        @Header("Idempotency-Key") idempotencyKey: String? = null
+    ): Response<PaymentResponseDto>
 
     @GET("payments/ride-sessions/{sessionId}/debt")
     suspend fun getPaymentDebt(@Path("sessionId") sessionId: Long): Response<PaymentDebtDto>

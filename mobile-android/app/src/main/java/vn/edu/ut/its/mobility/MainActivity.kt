@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.viewmodel.compose.viewModel
 import vn.edu.ut.its.mobility.model.RideSessionDto
 import vn.edu.ut.its.mobility.ui.ItsEase
 import vn.edu.ut.its.mobility.ui.ItsTheme
@@ -38,12 +38,18 @@ private sealed interface Screen {
 }
 
 class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
+
+    override fun onResume() {
+        super.onResume()
+        vm.resumePendingRecovery()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             ItsTheme {
-                val vm: MainViewModel = viewModel()
                 var showOpeningFilm by rememberSaveable { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
                 val payment = vm.completedRideForPayment
                 val ride = vm.activeRide

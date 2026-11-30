@@ -197,6 +197,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadInitialData() {
         if (!isAuthenticated || initialDataJob?.isActive == true) return
+        isMobilityStateReady = false
         initialDataJob = viewModelScope.launch {
             try {
                 val meRes = RetrofitClient.api.getMe()
@@ -209,8 +210,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     reservedVehicleId = state.reservation?.vehicleId
                     reservationExpiresAtMillis = state.reservation?.expiresAtEpochMillis
                     activeRide = state.activeRide
+                    if (completedRideForPayment?.sessionId != state.awaitingPayment?.sessionId) {
+                        paymentDebt = null
+                        vnpayPaymentUrl = null
+                    }
                     completedRideForPayment = state.awaitingPayment
                     isMobilityStateReady = true
+                    errorMessage = null
                 } else {
                     errorMessage = parseError(response.errorBody()?.string(), "Chưa khôi phục được trạng thái chuyến đi.")
                 }
@@ -254,7 +260,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshMap() {
         clearMessages()
-        if (isMobilityStateReady) refreshFleet() else loadInitialData()
+        if (!isLoading) loadInitialData()
+    }
+
+    fun resumePendingRecovery() {
+        if (!isMobilityStateReady && !isLoading) loadInitialData()
+    }
+
+    private fun recoverAfterInterruptedMobilityAction() {
+        isMobilityStateReady = false
+        errorMessage = "Kết nối bị gián đoạn. Đang kiểm tra thao tác vừa gửi."
+        loadInitialData()
+    }
+
+    private fun canChangeMobilityState(): Boolean {
+        if (isLoading) return false
+        if (isMobilityStateReady) return true
+        loadInitialData()
+        errorMessage = "Đang đồng bộ trạng thái. Vui lòng thử lại sau khi kết nối."
+        return false
     }
 
     fun finishReservationCountdown() {
@@ -264,7 +288,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reserveSelectedVehicle() {
-        if (isLoading) return
+        if (!canChangeMobilityState()) return
         val vehicle = selectedVehicle ?: return
         viewModelScope.launch {
             isLoading = true
@@ -282,7 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                errorMessage = "Mất kết nối. Bạn thử lại nhé."
+                recoverAfterInterruptedMobilityAction()
             } finally {
                 isLoading = false
             }
@@ -290,7 +314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelSelectedReservation() {
-        if (isLoading) return
+        if (!canChangeMobilityState()) return
         val vehicle = selectedVehicle ?: return
         viewModelScope.launch {
             isLoading = true
@@ -309,7 +333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                errorMessage = "Mất kết nối. Bạn thử lại nhé."
+                recoverAfterInterruptedMobilityAction()
             } finally {
                 isLoading = false
             }
@@ -336,11 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startRideByCode(rawCode: String) {
-        if (isLoading) return
-        if (!isMobilityStateReady) {
-            errorMessage = "Chưa đồng bộ trạng thái chuyến đi. Hãy làm mới rồi thử lại."
-            return
-        }
+        if (!canChangeMobilityState()) return
         val normalizedCode = extractVehicleCodeFromQr(rawCode)
         if (normalizedCode.isBlank()) {
             errorMessage = "Mã xe không hợp lệ."
@@ -353,9 +373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val res = RetrofitClient.api.startRide(
                     StartRideRequest(
                         vehicleCode = normalizedCode,
-                        userId = currentUser?.id,
-                        latitude = userLat,
-                        longitude = userLng
+                        userId = currentUser?.id
                     )
                 )
                 if (res.isSuccessful && res.body() != null) {
@@ -369,7 +387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                errorMessage = "Mất kết nối. Bạn thử lại nhé."
+                recoverAfterInterruptedMobilityAction()
             } finally {
                 isLoading = false
             }
@@ -377,7 +395,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun simulateIotRideStep() {
-        if (isLoading) return
+        if (!canChangeMobilityState()) return
         val sessionId = activeRide?.sessionId ?: return
         viewModelScope.launch {
             isLoading = true
@@ -393,7 +411,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                errorMessage = "Mất kết nối. Bạn thử lại nhé."
+                recoverAfterInterruptedMobilityAction()
             } finally {
                 isLoading = false
             }
@@ -401,7 +419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun endCurrentRide() {
-        if (isLoading) return
+        if (!canChangeMobilityState()) return
         val ride = activeRide ?: return
         viewModelScope.launch {
             isLoading = true
@@ -409,7 +427,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val res = RetrofitClient.api.endRide(
                     ride.sessionId,
-                    EndRideRequest(ride.currentLatitude, ride.currentLongitude)
+                    EndRideRequest()
                 )
                 if (res.isSuccessful && res.body() != null) {
                     completedRideForPayment = res.body()?.takeUnless { it.paid }
@@ -427,7 +445,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                errorMessage = "Mất kết nối. Bạn thử lại nhé."
+                recoverAfterInterruptedMobilityAction()
             } finally {
                 isLoading = false
             }
@@ -465,7 +483,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         rideSessionId = ride.sessionId,
                         amount = amount,
                         paymentMethod = method
-                    )
+                    ),
+                    idempotencyKey = if (method == "Cash") "ride-${ride.sessionId}-cash-${amount}" else null
                 )
                 if (res.isSuccessful && res.body() != null) {
                     val payment = res.body()!!
@@ -485,7 +504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                errorMessage = "Mất kết nối. Bạn thử lại nhé."
+                refreshPaymentDebt()
             } finally {
                 isLoading = false
             }
