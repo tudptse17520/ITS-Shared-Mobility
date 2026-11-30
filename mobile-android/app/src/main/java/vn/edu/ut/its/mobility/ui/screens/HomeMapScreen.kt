@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +54,7 @@ import vn.edu.ut.its.mobility.BuildConfig
 import vn.edu.ut.its.mobility.model.FleetVehicleDto
 import vn.edu.ut.its.mobility.model.RideSessionDto
 import vn.edu.ut.its.mobility.model.StationDto
+import vn.edu.ut.its.mobility.model.UserResponse
 import vn.edu.ut.its.mobility.ui.BrandTile
 import vn.edu.ut.its.mobility.ui.ItsButton
 import vn.edu.ut.its.mobility.ui.ItsNotice
@@ -62,7 +64,7 @@ import java.net.URL
 import java.text.NumberFormat
 import java.util.Locale
 
-private enum class FleetSheet { NONE, LIST, VEHICLE, QR, HISTORY }
+private enum class FleetSheet { NONE, LIST, VEHICLE, QR, HISTORY, PROFILE }
 
 private enum class VehicleFilter(val title: String) {
     ALL("Tất cả xe"), AVAILABLE("Xe sẵn sàng"), BIKE("Xe đạp"), SCOOTER("Xe máy điện");
@@ -161,6 +163,12 @@ fun HomeMapScreen(viewModel: MainViewModel) {
         sheet = FleetSheet.VEHICLE
     }
 
+    fun openProfile() {
+        viewModel.refreshProfile()
+        viewModel.loadRideHistory()
+        sheet = FleetSheet.PROFILE
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 680.dp
 
@@ -178,11 +186,38 @@ fun HomeMapScreen(viewModel: MainViewModel) {
                         }
                     },
                     actions = {
+                        val userInitial = viewModel.currentUser?.fullName?.ifBlank { viewModel.currentUser?.username }
+                            ?.trim()?.firstOrNull()?.uppercaseChar()?.toString()
+                        IconButton(onClick = ::openProfile) {
+                            if (userInitial != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.primaryContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = userInitial,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.onPrimaryContainer,
+                                    )
+                                }
+                            } else {
+                                Icon(Icons.Outlined.PersonOutline, "Thông tin cá nhân")
+                            }
+                        }
                         Box {
                             IconButton(onClick = { showOptions = true }) {
                                 Icon(Icons.Outlined.MoreHoriz, "Tùy chọn")
                             }
                             DropdownMenu(expanded = showOptions, onDismissRequest = { showOptions = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Thông tin cá nhân") },
+                                    leadingIcon = { Icon(Icons.Outlined.PersonOutline, null) },
+                                    onClick = { showOptions = false; openProfile() },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Đổi lớp bản đồ") },
                                     leadingIcon = { Icon(Icons.Outlined.Layers, null) },
@@ -330,6 +365,25 @@ fun HomeMapScreen(viewModel: MainViewModel) {
             onReportIssue = { ride ->
                 sheet = FleetSheet.NONE
                 feedbackSessionTarget = ride
+            },
+        )
+        FleetSheet.PROFILE -> UserProfileSheet(
+            user = viewModel.currentUser,
+            rides = viewModel.rideHistory,
+            isLoadingProfile = viewModel.isLoadingProfile,
+            isLoadingHistory = viewModel.isLoadingHistory,
+            onDismiss = { sheet = FleetSheet.NONE },
+            onRefresh = {
+                viewModel.refreshProfile()
+                viewModel.loadRideHistory()
+            },
+            onOpenHistory = {
+                viewModel.loadRideHistory()
+                sheet = FleetSheet.HISTORY
+            },
+            onLogout = {
+                sheet = FleetSheet.NONE
+                viewModel.logout()
             },
         )
         FleetSheet.NONE -> Unit
@@ -921,4 +975,208 @@ internal fun LeafletWebView(
         }
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UserProfileSheet(
+    user: UserResponse?,
+    rides: List<RideSessionDto>,
+    isLoadingProfile: Boolean,
+    isLoadingHistory: Boolean,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val displayName = user?.fullName?.ifBlank { user.username } ?: "Tài khoản ITS"
+    val avatarLetter = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+    val isAdmin = user?.role.equals("ADMIN", ignoreCase = true) ||
+        user?.role.equals("ROLE_ADMIN", ignoreCase = true)
+    val roleLabel = if (isAdmin) "Quản trị viên" else "Khách thuê"
+    val awaitingPaymentCount = rides.count { !it.paid && it.endTime != null }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(colors.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = avatarLetter,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onPrimaryContainer,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (user != null) {
+                        Text(
+                            text = "@${user.username}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (user != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = colors.secondaryContainer,
+                        contentColor = colors.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = roleLabel,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            if (isLoadingProfile && user == null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else if (user == null) {
+                Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Không tải được thông tin tài khoản.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                        ItsButton(onRefresh, Modifier.fillMaxWidth(), outlined = true) {
+                            Text("Thử tải lại")
+                        }
+                    }
+                }
+            } else {
+                Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ProfileDetailRow("Họ và tên", user.fullName.ifBlank { "Chưa cập nhật" })
+                        HorizontalDivider(color = colors.outlineVariant)
+                        ProfileDetailRow("Tên đăng nhập", "@${user.username}")
+                        HorizontalDivider(color = colors.outlineVariant)
+                        ProfileDetailRow("Số điện thoại", user.phoneNumber.ifBlank { "Chưa cập nhật" })
+                        HorizontalDivider(color = colors.outlineVariant)
+                        ProfileDetailRow("Vai trò", roleLabel)
+                        HorizontalDivider(color = colors.outlineVariant)
+                        ProfileDetailRow("Trạng thái", accountStatusLabel(user.status))
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ProfileStatCard(
+                        label = "Tổng chuyến đi",
+                        value = if (isLoadingHistory && rides.isEmpty()) "..." else rides.size.toString(),
+                        valueColor = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ProfileStatCard(
+                        label = "Chờ thanh toán",
+                        value = if (isLoadingHistory && rides.isEmpty()) "..." else awaitingPaymentCount.toString(),
+                        valueColor = if (awaitingPaymentCount > 0) colors.error else colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ItsButton(onOpenHistory, Modifier.weight(1f).heightIn(min = 48.dp), outlined = true) {
+                    Text("Lịch sử chuyến")
+                }
+                ItsButton(onLogout, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text("Đăng xuất")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+private fun ProfileStatCard(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
+            )
+        }
+    }
+}
+
+private fun accountStatusLabel(status: String): String = when (status.uppercase()) {
+    "ACTIVE" -> "Đang hoạt động"
+    "LOCKED", "INACTIVE", "SUSPENDED" -> "Tạm khóa"
+    else -> status
+}
+
 
