@@ -69,7 +69,7 @@ export default function AdminDashboardPage() {
       }
     }, 800);
   }, [queryClient]);
-  const isLive = useFleetTelemetry(refreshLiveQueries);
+  const isLive = useFleetTelemetry(refreshLiveQueries) === "live";
   useEffect(() => () => {
     clearTimeout(refreshQueue.current);
     refreshQueue.current = undefined;

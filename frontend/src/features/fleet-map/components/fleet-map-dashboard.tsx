@@ -63,11 +63,11 @@ export function FleetMapDashboard() {
   const [telemetryPath, setTelemetryPath] = useState<TelemetryLogItem[]>([]);
   const [activeSimSession, setActiveSimSession] = useState<RideSessionItem | null>(null);
   const [isAutoSimulating, setIsAutoSimulating] = useState(false);
+  const [isSimulationCommandPending, setIsSimulationCommandPending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [fleetError, setFleetError] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
-  const simTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fleetRequestPending = useRef(false);
 
   const fetchData = useCallback(async () => {
@@ -93,15 +93,14 @@ export function FleetMapDashboard() {
   const selectVehicle = useCallback((vehicle: FleetVehicleItem) => setSelectedVehicleId(vehicle.id), []);
 
   useEffect(() => {
-    let active = true;
-    const loadInitial = async () => {
-      if (active) {
-        await fetchData();
-      }
-    };
-    void loadInitial();
+    let cancelled = false;
+    const initialFetch = setTimeout(() => void fetchData(), 0);
+    void mobilityService.getActiveRide().then((ride) => {
+      if (!cancelled && ride) setActiveSimSession((current) => current ?? ride);
+    }).catch(() => undefined);
     return () => {
-      active = false;
+      cancelled = true;
+      clearTimeout(initialFetch);
     };
   }, [fetchData]);
 
@@ -118,10 +117,12 @@ export function FleetMapDashboard() {
           batteryLevel: data.batteryLevel ?? vehicle.batteryLevel,
           lockStatus: data.lockStatus ?? vehicle.lockStatus,
           fleetStatus: data.fleetStatus ?? vehicle.fleetStatus,
+          currentStationId: data.currentStationId !== undefined ? data.currentStationId : vehicle.currentStationId,
         }
       : vehicle));
   }, [fetchData]);
-  const sseConnected = useFleetTelemetry(applyTelemetry);
+  const connection = useFleetTelemetry(applyTelemetry);
+  const sseConnected = connection === "live";
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -130,26 +131,48 @@ export function FleetMapDashboard() {
     return () => clearInterval(timer);
   }, [fetchData, sseConnected]);
 
-  // Tải lịch sử lộ trình GPS của xe đang chọn
-  useEffect(() => {
-    if (!selectedVehicleId) return;
-    mobilityService
-      .getTelemetryHistory(selectedVehicleId)
-      .then(setTelemetryPath)
-      .catch(() => setTelemetryPath([]));
-  }, [selectedVehicleId, vehicles]);
-
-  // Dừng Auto-Simulation khi unmount
-  useEffect(() => {
-    return () => {
-      if (simTimerRef.current) clearInterval(simTimerRef.current);
-    };
-  }, []);
-
   const selectedVehicle = useMemo(
     () => vehicles.find((v) => v.id === selectedVehicleId) || null,
     [vehicles, selectedVehicleId]
   );
+  const selectedLatitude = selectedVehicle?.latitude;
+  const selectedLongitude = selectedVehicle?.longitude;
+  const selectedFleetStatus = selectedVehicle?.fleetStatus;
+  useEffect(() => {
+    if (selectedVehicleId === null) return;
+    let cancelled = false;
+    void mobilityService.getTelemetryHistory(selectedVehicleId).then((path) => {
+      if (!cancelled) setTelemetryPath(path);
+    }).catch(() => {
+      if (!cancelled) setTelemetryPath([]);
+    });
+    return () => { cancelled = true; };
+  }, [selectedVehicleId, selectedLatitude, selectedLongitude, selectedFleetStatus]);
+
+  const activeSimId = activeSimSession?.sessionId;
+  useEffect(() => {
+    if (!isAutoSimulating || activeSimId == null) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const step = async () => {
+      try {
+        const ride = await mobilityService.simulateRideStep(activeSimId);
+        if (cancelled) return;
+        setActiveSimSession(ride);
+        timer = setTimeout(() => void step(), 1500);
+      } catch (error) {
+        if (cancelled) return;
+        setIsAutoSimulating(false);
+        toast.error(getApiErrorMessage(error, "Mô phỏng GPS đã tạm dừng."));
+      }
+    };
+    timer = setTimeout(() => void step(), 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeSimId, isAutoSimulating]);
 
   const stats = useMemo(() => {
     const total = vehicles.length;
@@ -169,16 +192,18 @@ export function FleetMapDashboard() {
       const updated = await mobilityService.controlVehicle(selectedVehicle.id, command);
       setVehicles((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
       toast.success(`Đã gửi lệnh IoT [${command}] tới xe ${updated.vehicleCode}`);
-    } catch {
-      toast.error("Thao tác điều khiển IoT thất bại.");
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, "Thao tác điều khiển IoT thất bại."));
     }
   };
 
   const handleStartAutoSimulation = async () => {
-    if (!selectedVehicle) return;
+    if (!selectedVehicle || isSimulationCommandPending) return;
+    setIsSimulationCommandPending(true);
     try {
       let session = activeSimSession;
-      if (!session || session.vehicleId !== selectedVehicle.id) {
+      if (session && session.vehicleId !== selectedVehicle.id) return;
+      if (!session) {
         session = await mobilityService.startRide(selectedVehicle.id);
         setActiveSimSession(session);
       }
@@ -186,33 +211,20 @@ export function FleetMapDashboard() {
       setIsAutoSimulating(true);
       toast.success(`Bắt đầu mô phỏng lộ trình GPS cho xe ${selectedVehicle.vehicleCode}`);
 
-      if (simTimerRef.current) clearInterval(simTimerRef.current);
-      simTimerRef.current = setInterval(async () => {
-        try {
-          const next = await mobilityService.simulateRideStep(session!.sessionId);
-          setActiveSimSession(next);
-          const logs = await mobilityService.getTelemetryHistory(selectedVehicle.id);
-          setTelemetryPath(logs);
-        } catch {
-          if (simTimerRef.current) clearInterval(simTimerRef.current);
-          setIsAutoSimulating(false);
-        }
-      }, 1500);
-
       await fetchData();
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, "Không thể bắt đầu mô phỏng chuyến đi (xe cần ở trạng thái AVAILABLE)."));
+    } finally {
+      setIsSimulationCommandPending(false);
     }
   };
 
   const handleStopAutoSimulation = async () => {
-    if (simTimerRef.current) {
-      clearInterval(simTimerRef.current);
-      simTimerRef.current = null;
-    }
+    if (isSimulationCommandPending) return;
     setIsAutoSimulating(false);
 
     if (activeSimSession) {
+      setIsSimulationCommandPending(true);
       try {
         const ended = await mobilityService.endRide(activeSimSession.sessionId);
         toast.success(
@@ -220,8 +232,10 @@ export function FleetMapDashboard() {
         );
         setActiveSimSession(null);
         await fetchData();
-      } catch {
-        toast.error("Không thể kết thúc chuyến đi mô phỏng.");
+      } catch (error) {
+        toast.error(getApiErrorMessage(error, "Không thể kết thúc chuyến đi mô phỏng."));
+      } finally {
+        setIsSimulationCommandPending(false);
       }
     }
   };
@@ -230,7 +244,7 @@ export function FleetMapDashboard() {
     if (!selectedVehicle) return;
     try {
       await mobilityService.cancelReservation(selectedVehicle.id);
-      toast.success(`Đã mở lại xe ${selectedVehicle.vehicleCode} về AVAILABLE`);
+      toast.success(`Đã hủy lượt giữ xe ${selectedVehicle.vehicleCode}.`);
       await fetchData();
     } catch (err: unknown) {
       toast.error(getApiErrorMessage(err, "Không thể hủy giữ xe."));
@@ -245,7 +259,7 @@ export function FleetMapDashboard() {
           description="Vị trí, pin và trạng thái xe tại TP. Hồ Chí Minh."
         />
         <div className="flex items-center gap-2">
-          <Badge
+          <Badge role="status"
             variant="outline"
             className={
               sseConnected
@@ -254,7 +268,10 @@ export function FleetMapDashboard() {
             }
           >
             <Activity className="w-3.5 h-3.5 mr-1.5" />
-            {sseConnected ? "Cập nhật trực tiếp" : "Cập nhật định kỳ"}
+            {connection === "live" ? "Cập nhật trực tiếp"
+              : connection === "retrying" ? "Đang kết nối lại · Cập nhật định kỳ"
+              : connection === "unauthorized" ? "Phiên trực tiếp hết hiệu lực"
+              : "Đang kết nối trực tiếp"}
           </Badge>
           <Button variant="outline" size="sm" onClick={fetchData} disabled={isLoading}>
             <RefreshCw className="w-4 h-4 mr-1.5" />
@@ -329,7 +346,10 @@ export function FleetMapDashboard() {
                 >
                   <div>
                     <div className="font-semibold">{v.vehicleCode} · {v.brand}</div>
-                    <div className="text-muted-foreground">{v.currentStationName}</div>
+                    <div className="text-muted-foreground">
+                      {stations.find((station) => station.id === v.currentStationId)?.stationName
+                        ?? (v.fleetStatus === "IN_USE" ? "Đang lưu thông" : "Ngoài trạm")}
+                    </div>
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="font-semibold">{v.batteryLevel}%</div>
@@ -400,21 +420,25 @@ export function FleetMapDashboard() {
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <Button size="sm" variant="outline" onClick={() => handleControl("UNLOCK")}>
+                    <Button size="sm" variant="outline" disabled={selectedFleetStatus !== "MAINTENANCE"}
+                      onClick={() => handleControl("UNLOCK")}>
                       <Unlock className="w-3.5 h-3.5 mr-1.5" /> Mở khóa
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => handleControl("LOCK")}>
+                    <Button size="sm" variant="outline" disabled={selectedFleetStatus === "IN_USE"}
+                      onClick={() => handleControl("LOCK")}>
                       <Lock className="w-3.5 h-3.5 mr-1.5" /> Khóa xe
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => handleControl("RECHARGE_100")}>
+                    <Button size="sm" variant="outline" disabled={selectedFleetStatus === "IN_USE"}
+                      onClick={() => handleControl("RECHARGE_100")}>
                       <BatteryCharging className="w-3.5 h-3.5 mr-1.5" /> Sạc 100%
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => handleControl("MAINTENANCE")}>
+                    <Button size="sm" variant="outline" disabled={selectedFleetStatus === "RESERVED" || selectedFleetStatus === "IN_USE"}
+                      onClick={() => handleControl("MAINTENANCE")}>
                       <Wrench className="w-3.5 h-3.5 mr-1.5" /> Bảo trì
                     </Button>
                   </div>
 
-                  {selectedVehicle.fleetStatus !== "AVAILABLE" && (
+                  {(selectedFleetStatus === "RESERVED" || selectedFleetStatus === "MAINTENANCE") && (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -425,7 +449,7 @@ export function FleetMapDashboard() {
                           : handleControl("SET_AVAILABLE")
                       }
                     >
-                      Cho thuê lại
+                      {selectedFleetStatus === "RESERVED" ? "Hủy lượt giữ" : "Kết thúc bảo trì"}
                     </Button>
                   )}
 
@@ -433,25 +457,37 @@ export function FleetMapDashboard() {
                     <p className="text-xs font-semibold uppercase text-muted-foreground">
                       Mô phỏng chuyến đi GPS
                     </p>
-                    {!isAutoSimulating ? (
+                    {activeSimSession && activeSimSession.vehicleId !== selectedVehicle.id ? (
+                      <Button size="sm" variant="outline" className="w-full"
+                        onClick={() => setSelectedVehicleId(activeSimSession.vehicleId)}>
+                        Xem xe đang mô phỏng
+                      </Button>
+                    ) : (
+                      <>
+                    {!isAutoSimulating && (
                       <Button
                         size="sm"
                         className="w-full"
+                        disabled={isSimulationCommandPending || (!activeSimSession && selectedFleetStatus !== "AVAILABLE")}
                         onClick={handleStartAutoSimulation}
                       >
                         <Play className="w-4 h-4 mr-1.5" />
-                        Bắt đầu mô phỏng
+                        {activeSimSession ? "Tiếp tục mô phỏng" : "Bắt đầu mô phỏng"}
                       </Button>
-                    ) : (
+                    )}
+                    {activeSimSession && (
                       <Button
                         size="sm"
                         variant="destructive"
                         className="w-full"
+                        disabled={isSimulationCommandPending}
                         onClick={handleStopAutoSimulation}
                       >
                         <Square className="w-4 h-4 mr-1.5" />
-                        Dừng mô phỏng
+                        Kết thúc chuyến mô phỏng
                       </Button>
+                    )}
+                      </>
                     )}
 
                     {activeSimSession && (
