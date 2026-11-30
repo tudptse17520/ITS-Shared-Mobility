@@ -21,7 +21,8 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 
     @Query("""
             select booking.id from Booking booking
-            where booking.status in :statuses and booking.expiredAt <= :now
+            where booking.status in :statuses and (booking.expiredAt <= :now
+                or (booking.expiredAt is null and booking.stationDock is null))
             order by booking.vehicle.id, booking.id
             """)
     List<Long> findExpiredBookingIds(@Param("statuses") List<BookingStatus> statuses, @Param("now") LocalDateTime now);

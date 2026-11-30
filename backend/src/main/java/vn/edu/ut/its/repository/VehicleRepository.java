@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import vn.edu.ut.its.constant.BookingStatus;
 import vn.edu.ut.its.entity.Vehicle;
 
 import java.util.List;
@@ -20,6 +21,16 @@ public interface VehicleRepository extends JpaRepository<Vehicle, Long> {
     Optional<Vehicle> findByVehicleCode(String vehicleCode);
 
     List<Vehicle> findByVehicleCodeIsNotNull();
+
+    @Query("""
+            select v.id from Vehicle v
+            where upper(v.fleetStatus) = 'RESERVED' and not exists (
+                select b.id from Booking b where b.vehicle = v
+                and b.stationDock is null and b.status = :status
+            )
+            order by v.id
+            """)
+    List<Long> findOrphanedReservationVehicleIds(@Param("status") BookingStatus status);
 
     /**
      * Pessimistic Write Lock để xử lý cạnh tranh đồng thời (Concurrency Control)

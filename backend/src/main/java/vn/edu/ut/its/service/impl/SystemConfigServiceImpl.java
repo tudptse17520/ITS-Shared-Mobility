@@ -86,8 +86,8 @@ public class SystemConfigServiceImpl implements SystemConfigService {
                 }
                 case RuntimeConfigProvider.KEY_DISTANCE_RATE_PER_KM -> {
                     BigDecimal rate = new BigDecimal(value);
-                    if (rate.compareTo(BigDecimal.ZERO) < 0) {
-                        throw new BusinessRuleViolationException("DISTANCE_RATE_PER_KM phải lớn hơn hoặc bằng 0.");
+                    if (rate.signum() < 0 || rate.compareTo(RuntimeConfigProvider.MAX_DISTANCE_RATE_PER_KM) > 0) {
+                        throw new BusinessRuleViolationException("DISTANCE_RATE_PER_KM phải nằm trong khoảng 0 đến 99.999.999,99.");
                     }
                 }
                 case RuntimeConfigProvider.KEY_SEARCH_RADIUS_KM -> {

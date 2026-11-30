@@ -34,6 +34,7 @@ import vn.edu.ut.its.repository.VehicleRepository;
 import vn.edu.ut.its.security.SecurityUtils;
 import vn.edu.ut.its.service.BookingService;
 import vn.edu.ut.its.service.DockAvailabilityService;
+import vn.edu.ut.its.service.RuntimeConfigProvider;
 import vn.edu.ut.its.service.SseEmitterManager;
 
 @Service
@@ -47,6 +48,7 @@ public class BookingServiceImpl implements BookingService {
     private final StationDockRepository stationDockRepository;
     private final StationRepository stationRepository;
     private final DockAvailabilityService dockAvailabilityService;
+    private final RuntimeConfigProvider runtimeConfigProvider;
     private final SseEmitterManager sseEmitterManager;
 
     private User resolveUser(Long explicitUserId) {
@@ -221,7 +223,7 @@ public class BookingServiceImpl implements BookingService {
                 .findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
                 .isPresent();
         if (!hasActiveHold) {
-            vehicle.setFleetStatus("AVAILABLE");
+            vehicle.setFleetStatus(runtimeConfigProvider.getParkedFleetStatus(vehicle.getBatteryLevel()));
             vehicleRepository.save(vehicle);
             Map<String, Object> payload = new HashMap<>();
             payload.put("vehicleId", vehicle.getId());
@@ -230,7 +232,7 @@ public class BookingServiceImpl implements BookingService {
             payload.put("longitude", vehicle.getLongitude());
             payload.put("batteryLevel", vehicle.getBatteryLevel());
             payload.put("lockStatus", vehicle.getLockStatus());
-            payload.put("fleetStatus", "AVAILABLE");
+            payload.put("fleetStatus", vehicle.getFleetStatus());
             payload.put("timestamp", LocalDateTime.now().toString());
             sseEmitterManager.broadcastFleetEvent(payload);
         }

@@ -23,8 +23,9 @@ public interface PricingPolicyRepository extends JpaRepository<PricingPolicy, Lo
      * @param dateTime      thời điểm cần áp dụng chính sách giá (thường là lúc bắt đầu chuyến đi hoặc thời điểm hiện tại)
      * @return một Optional chứa PricingPolicy nếu tìm thấy
      */
-    java.util.Optional<PricingPolicy> findFirstByVehicleType_IdAndEffectiveDateLessThanEqualOrderByEffectiveDateDesc(Long vehicleTypeId, java.time.LocalDateTime dateTime);
+    java.util.Optional<PricingPolicy> findFirstByVehicleType_IdAndEffectiveDateLessThanEqualOrderByEffectiveDateDescIdDesc(
+            Long vehicleTypeId, java.time.LocalDateTime dateTime);
 
-    @Query("SELECT p FROM PricingPolicy p JOIN FETCH p.vehicleType vt WHERE p.effectiveDate <= :dateTime ORDER BY p.effectiveDate DESC")
+    @Query("SELECT p FROM PricingPolicy p JOIN FETCH p.vehicleType vt WHERE p.effectiveDate <= :dateTime ORDER BY p.effectiveDate DESC, p.id DESC")
     java.util.List<PricingPolicy> findEffectivePoliciesUpTo(@org.springframework.data.repository.query.Param("dateTime") java.time.LocalDateTime dateTime);
 }

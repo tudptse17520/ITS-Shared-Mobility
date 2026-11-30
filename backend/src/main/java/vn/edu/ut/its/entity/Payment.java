@@ -49,6 +49,9 @@ public class Payment {
     @Column(name = "fee_type", nullable = false, length = 50)
     private FeeType feeType;
 
+    @Column(name = "cash_request_key", length = 100)
+    private String cashRequestKey;
+
     // ==================== Relationships ====================
 
     @ManyToOne(fetch = FetchType.LAZY)

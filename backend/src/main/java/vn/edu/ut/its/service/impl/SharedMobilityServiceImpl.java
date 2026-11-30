@@ -18,6 +18,7 @@ import vn.edu.ut.its.exception.ResourceNotFoundException;
 import vn.edu.ut.its.repository.*;
 import vn.edu.ut.its.security.SecurityUtils;
 import vn.edu.ut.its.service.DockAvailabilityService;
+import vn.edu.ut.its.service.FleetStationLocator;
 import vn.edu.ut.its.service.RuntimeConfigProvider;
 import vn.edu.ut.its.service.SharedMobilityService;
 import vn.edu.ut.its.service.SseEmitterManager;
@@ -50,6 +51,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
     private final VehicleTelemetryLogRepository telemetryLogRepository;
     private final PaymentCustomRepository paymentCustomRepository;
     private final DockAvailabilityService dockAvailabilityService;
+    private final FleetStationLocator fleetStationLocator;
     private final RuntimeConfigProvider runtimeConfigProvider;
     private final SseEmitterManager sseEmitterManager;
 
@@ -137,6 +139,9 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         LocalDateTime now = LocalDateTime.now();
         releaseIfExpiredLocked(vehicle, now);
 
+        if (rideSessionRepository.existsByUser_IdAndEndedAtIsNull(user.getId())) {
+            throw new ConflictException("Hãy kết thúc chuyến đi hiện tại trước khi đặt giữ xe khác.");
+        }
         if (findActiveReservation(user.getId(), now).isPresent()) {
             throw new ConflictException("Bạn đã có xe đang giữ. Hãy hủy lượt giữ hiện tại trước khi chọn xe khác.");
         }
@@ -145,6 +150,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             throw new ConflictException("Phương tiện " + vehicle.getVehicleCode()
                     + " hiện đang ở trạng thái " + vehicle.getFleetStatus() + ", không thể đặt giữ.");
         }
+        ensureParkedVehicleCanBeRented(vehicle);
 
         int lowBatteryThreshold = runtimeConfigProvider.getLowBatteryThreshold();
         if (vehicle.getBatteryLevel() != null && vehicle.getBatteryLevel() < lowBatteryThreshold) {
@@ -207,7 +213,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             });
         }
 
-        vehicle.setFleetStatus("AVAILABLE");
+        resetParkedFleetStatus(vehicle);
         vehicleRepository.save(vehicle);
         broadcastFleetSnapshot(vehicle, null);
     }
@@ -244,17 +250,27 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                     + ". Vui lòng kết thúc trước khi mở khóa xe khác.");
         }
 
+        if (rideSessionRepository.existsByUser_IdAndEndedAtIsNull(user.getId())) {
+            throw new ConflictException("Khách thuê đang có chuyến đi chưa kết thúc.");
+        }
+        if (findActiveReservation(user.getId(), now)
+                .filter(booking -> !booking.getVehicle().getId().equals(vehicle.getId())).isPresent()) {
+            throw new ConflictException("Hãy hủy lượt giữ hiện tại trước khi mở khóa xe khác.");
+        }
+        ensureParkedVehicleCanBeRented(vehicle);
+
         Booking matchedBooking = null;
         if ("RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())) {
             matchedBooking = bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
                     .orElse(null);
-            if (matchedBooking != null && !matchedBooking.getUser().getId().equals(user.getId())) {
+            if (matchedBooking == null || matchedBooking.getExpiredAt() == null) {
+                throw new ConflictException("Lượt giữ xe không hợp lệ. Vui lòng làm mới danh sách xe.");
+            }
+            if (matchedBooking.getUser() == null || !matchedBooking.getUser().getId().equals(user.getId())) {
                 throw new ConflictException("Phương tiện " + vehicle.getVehicleCode() + " đang được người dùng khác đặt giữ.");
             }
-            if (matchedBooking != null) {
-                matchedBooking.setStatus(BookingStatus.USED);
-                bookingRepository.save(matchedBooking);
-            }
+            matchedBooking.setStatus(BookingStatus.USED);
+            bookingRepository.save(matchedBooking);
         } else if (!"AVAILABLE".equalsIgnoreCase(vehicle.getFleetStatus())) {
             throw new ConflictException("Phương tiện " + vehicle.getVehicleCode() + " hiện không khả dụng (" + vehicle.getFleetStatus() + ").");
         }
@@ -264,13 +280,17 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
             throw new BusinessRuleViolationException("Dung lượng pin quá thấp (" + vehicle.getBatteryLevel() + "%), không thể mở khóa.");
         }
 
-        double startLat = vehicle.getLatitude() != null ? vehicle.getLatitude()
-                : (request.getLatitude() != null ? request.getLatitude() : 10.8045);
-        double startLng = vehicle.getLongitude() != null ? vehicle.getLongitude()
-                : (request.getLongitude() != null ? request.getLongitude() : 106.7166);
+        boolean hasVehicleLocation = GeoUtils.isValidCoordinatePair(vehicle.getLatitude(), vehicle.getLongitude());
+        if (!hasVehicleLocation && request.getLatitude() == null) {
+            throw new BusinessRuleViolationException("Chưa xác định được vị trí bắt đầu của xe.");
+        }
+        double startLat = hasVehicleLocation ? vehicle.getLatitude() : request.getLatitude();
+        double startLng = hasVehicleLocation ? vehicle.getLongitude() : request.getLongitude();
+        PricingPolicy fare = resolvePricingPolicy(vehicle, now);
 
         vehicle.setFleetStatus("IN_USE");
         vehicle.setLockStatus("UNLOCKED");
+        vehicle.setCurrentStationId(null);
         vehicle.setLatitude(startLat);
         vehicle.setLongitude(startLng);
         vehicleRepository.save(vehicle);
@@ -285,6 +305,9 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                 .booking(matchedBooking)
                 .startedAt(now)
                 .status(RideSessionStatus.IN_PROGRESS)
+                .fareUnlockFee(fare != null ? fare.getBasePrice() : DEFAULT_UNLOCK_FEE)
+                .fareHourlyRate(fare != null ? fare.getExtraFeePerHour() : DEFAULT_HOURLY_RATE)
+                .fareDistanceRate(runtimeConfigProvider.getDistanceRatePerKm())
                 .startLatitude(startLat)
                 .startLongitude(startLng)
                 .distanceKm(0.0)
@@ -326,41 +349,39 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         if (session.getEndedAt() != null) {
             return mapToRideSessionDTO(session);
         }
+        if (session.getStatus() != RideSessionStatus.IN_PROGRESS) {
+            throw new ConflictException("Chuyến đi không ở trạng thái có thể kết thúc.");
+        }
 
         if (request != null) {
             validateCoordinates(request.getEndLatitude(), request.getEndLongitude());
         }
         LocalDateTime now = LocalDateTime.now();
-        double endLat = (request != null && request.getEndLatitude() != null) ? request.getEndLatitude()
-                : (vehicle.getLatitude() != null ? vehicle.getLatitude() : 10.8045);
-        double endLng = (request != null && request.getEndLongitude() != null) ? request.getEndLongitude()
-                : (vehicle.getLongitude() != null ? vehicle.getLongitude() : 106.7166);
-
-        if (vehicle.getLatitude() != null && vehicle.getLongitude() != null) {
-            double extraKm = GeoUtils.haversineKm(vehicle.getLatitude(), vehicle.getLongitude(), endLat, endLng);
-            if (extraKm > 0.005 && extraKm < 50.0) {
-                double currentDist = session.getDistanceKm() != null ? session.getDistanceKm() : 0.0;
-                session.setDistanceKm(Math.round((currentDist + extraKm) * 100.0) / 100.0);
-            }
+        Double endLat = vehicle.getLatitude();
+        Double endLng = vehicle.getLongitude();
+        if (!GeoUtils.isValidCoordinatePair(endLat, endLng) && request != null) {
+            endLat = request.getEndLatitude();
+            endLng = request.getEndLongitude();
+        }
+        if (!GeoUtils.isValidCoordinatePair(endLat, endLng)) {
+            throw new BusinessRuleViolationException("Chưa xác định được vị trí trả xe.");
         }
 
-        // Gán trạm gần nhất hoặc trạm chỉ định khi trả xe
-        Long nearestStationId = findNearestStationId(endLat, endLng, request != null ? request.getEndStationId() : null);
+        Long nearestStationId = fleetStationLocator.locate(endLat, endLng, request != null ? request.getEndStationId() : null);
 
         vehicle.setLatitude(endLat);
         vehicle.setLongitude(endLng);
         vehicle.setLockStatus("LOCKED");
         vehicle.setCurrentStationId(nearestStationId);
         int battery = vehicle.getBatteryLevel() != null ? vehicle.getBatteryLevel() : 100;
-        int lowBatteryThreshold = runtimeConfigProvider.getLowBatteryThreshold();
-        vehicle.setFleetStatus(battery < lowBatteryThreshold ? "LOW_BATTERY" : "AVAILABLE");
+        vehicle.setFleetStatus(runtimeConfigProvider.getParkedFleetStatus(battery));
         vehicleRepository.save(vehicle);
 
         session.setEndedAt(now);
         session.setEndLatitude(endLat);
         session.setEndLongitude(endLng);
         session.setEndBatteryLevel(battery);
-        BigDecimal totalFee = calculateRideFee(vehicle, session.getStartedAt(), now, session.getDistanceKm());
+        BigDecimal totalFee = calculateRideFee(session, now);
         session.setTotalFee(totalFee);
         BigDecimal alreadyPaid = paymentCustomRepository.sumSuccessfulAmountBySessionId(session.getId());
         if (session.getBooking() != null) {
@@ -451,19 +472,37 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                     .flatMap(vehicleRepository::findByIdForUpdate).orElse(null);
             Booking booking = bookingRepository.findByIdForUpdate(bookingId).orElse(null);
             if (vehicle == null || booking == null || !expirable.contains(booking.getStatus())
-                    || booking.getExpiredAt() == null || booking.getExpiredAt().isAfter(now)) {
+                    || (booking.getExpiredAt() != null && booking.getExpiredAt().isAfter(now))
+                    || (booking.getExpiredAt() == null && booking.getStationDock() != null)) {
                 continue;
             }
             booking.setStatus(BookingStatus.EXPIRED);
             if (booking.getStationDock() != null) {
                 dockAvailabilityService.updateDockStatus(booking.getStationDock().getId(), StationDockStatus.AVAILABLE);
-            } else if ("RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())) {
-                vehicle.setFleetStatus("AVAILABLE");
+            } else if ("RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())
+                    && bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(
+                            vehicle.getId(), BookingStatus.CONFIRMED).isEmpty()) {
+                resetParkedFleetStatus(vehicle);
                 broadcastFleetSnapshot(vehicle, null);
             }
             released++;
         }
         return released;
+    }
+
+    @Scheduled(fixedDelay = 30000)
+    public void releaseOrphanedReservations() {
+        for (Long vehicleId : vehicleRepository.findOrphanedReservationVehicleIds(BookingStatus.CONFIRMED)) {
+            vehicleRepository.findByIdForUpdate(vehicleId).ifPresent(vehicle -> {
+                if ("RESERVED".equalsIgnoreCase(vehicle.getFleetStatus())
+                        && bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(
+                                vehicleId, BookingStatus.CONFIRMED).isEmpty()
+                        && !rideSessionRepository.existsByVehicle_IdAndEndedAtIsNull(vehicleId)) {
+                    resetParkedFleetStatus(vehicle);
+                    broadcastFleetSnapshot(vehicle, null);
+                }
+            });
+        }
     }
 
     private void releaseIfExpiredLocked(Vehicle vehicle, LocalDateTime now) {
@@ -472,14 +511,31 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         }
         bookingRepository.findFirstByVehicleIdAndStatusAndStationDockIsNullOrderByIdDesc(vehicle.getId(), BookingStatus.CONFIRMED)
                 .ifPresent(active -> {
-                    if (active.getExpiredAt() != null && !active.getExpiredAt().isAfter(now)) {
+                    if (active.getExpiredAt() == null || !active.getExpiredAt().isAfter(now)) {
                         active.setStatus(BookingStatus.EXPIRED);
                         bookingRepository.save(active);
-                        vehicle.setFleetStatus("AVAILABLE");
+                        resetParkedFleetStatus(vehicle);
                         vehicleRepository.save(vehicle);
                         broadcastFleetSnapshot(vehicle, null);
                     }
                 });
+    }
+
+    private void ensureParkedVehicleCanBeRented(Vehicle vehicle) {
+        if (!"LOCKED".equalsIgnoreCase(vehicle.getLockStatus())
+                || rideSessionRepository.existsByVehicle_IdAndEndedAtIsNull(vehicle.getId())) {
+            throw new ConflictException("Phương tiện chưa ở trạng thái an toàn để cho thuê.");
+        }
+    }
+
+    private void resetParkedFleetStatus(Vehicle vehicle) {
+        if (rideSessionRepository.existsByVehicle_IdAndEndedAtIsNull(vehicle.getId())) {
+            vehicle.setFleetStatus("IN_USE");
+            vehicle.setLockStatus("UNLOCKED");
+        } else {
+            vehicle.setLockStatus("LOCKED");
+            vehicle.setFleetStatus(runtimeConfigProvider.getParkedFleetStatus(vehicle.getBatteryLevel()));
+        }
     }
 
     private User resolveUser(Long explicitUserId) {
@@ -497,19 +553,23 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                 userId, BookingStatus.CONFIRMED, now);
     }
 
-    private BigDecimal calculateRideFee(Vehicle vehicle, LocalDateTime startedAt, LocalDateTime endedAt, Double distanceKm) {
-        PricingPolicy policy = resolvePricingPolicy(vehicle);
-        BigDecimal unlockFee = policy != null ? policy.getBasePrice() : DEFAULT_UNLOCK_FEE;
-        BigDecimal hourlyRate = policy != null ? policy.getExtraFeePerHour() : DEFAULT_HOURLY_RATE;
+    private BigDecimal calculateRideFee(RideSession session, LocalDateTime endedAt) {
+        BigDecimal unlockFee = session.getFareUnlockFee();
+        BigDecimal hourlyRate = session.getFareHourlyRate();
+        BigDecimal ratePerKm = session.getFareDistanceRate();
+        if (unlockFee == null || hourlyRate == null || ratePerKm == null) {
+            PricingPolicy policy = resolvePricingPolicy(session.getVehicle(), session.getStartedAt());
+            unlockFee = policy != null ? policy.getBasePrice() : DEFAULT_UNLOCK_FEE;
+            hourlyRate = policy != null ? policy.getExtraFeePerHour() : DEFAULT_HOURLY_RATE;
+            ratePerKm = runtimeConfigProvider.getDistanceRatePerKm();
+        }
 
-        long minutes = Math.max(1, Duration.between(startedAt, endedAt).toMinutes());
-        // Tính theo block phút dựa trên đơn giá giờ (tối thiểu 1.000đ phí thời gian)
+        long minutes = Math.max(1, Duration.between(session.getStartedAt(), endedAt).toMinutes());
         BigDecimal timeFee = hourlyRate
                 .multiply(BigDecimal.valueOf(minutes))
                 .divide(BigDecimal.valueOf(60), 0, RoundingMode.CEILING);
 
-        double km = distanceKm != null ? distanceKm : 0.0;
-        BigDecimal ratePerKm = runtimeConfigProvider.getDistanceRatePerKm();
+        double km = session.getDistanceKm() != null ? session.getDistanceKm() : 0.0;
         BigDecimal distanceFee = ratePerKm
                 .multiply(BigDecimal.valueOf(km))
                 .setScale(0, RoundingMode.HALF_UP);
@@ -527,29 +587,13 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         return map;
     }
 
-    private PricingPolicy resolvePricingPolicy(Vehicle vehicle) {
-        if (vehicle.getVehicleType() == null) {
+    private PricingPolicy resolvePricingPolicy(Vehicle vehicle, LocalDateTime at) {
+        if (vehicle == null || vehicle.getVehicleType() == null) {
             return null;
         }
         return pricingPolicyRepository
-                .findFirstByVehicleType_IdAndEffectiveDateLessThanEqualOrderByEffectiveDateDesc(
-                        vehicle.getVehicleType().getId(), LocalDateTime.now())
-                .orElse(null);
-    }
-
-    private Long findNearestStationId(double lat, double lng, Long preferredStationId) {
-        if (preferredStationId != null) {
-            var station = stationRepository.findById(preferredStationId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trạm trả xe."));
-            if (station.getStatus() != StationStatus.ACTIVE) {
-                throw new BusinessRuleViolationException("Trạm đã chọn hiện không hoạt động.");
-            }
-            return station.getId();
-        }
-        return stationRepository.findAll().stream()
-                .filter(b -> b.getStatus() == StationStatus.ACTIVE && b.getLatitude() != null && b.getLongitude() != null)
-                .min(Comparator.comparingDouble(b -> GeoUtils.haversineKm(lat, lng, b.getLatitude(), b.getLongitude())))
-                .map(Station::getId)
+                .findFirstByVehicleType_IdAndEffectiveDateLessThanEqualOrderByEffectiveDateDescIdDesc(
+                        vehicle.getVehicleType().getId(), at)
                 .orElse(null);
     }
 
@@ -557,8 +601,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         if (lat == null && lng == null) {
             return;
         }
-        if (lat == null || lng == null || !Double.isFinite(lat) || !Double.isFinite(lng)
-                || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        if (!GeoUtils.isValidCoordinatePair(lat, lng)) {
             throw new BusinessRuleViolationException("Cần cung cấp cặp vĩ độ và kinh độ hợp lệ.");
         }
     }
@@ -579,7 +622,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
                 .vehicleTypeId(v.getVehicleType() != null ? v.getVehicleType().getId() : null)
                 .vehicleTypeName(v.getVehicleType() != null ? v.getVehicleType().getTypeName() : null)
                 .currentStationId(v.getCurrentStationId())
-                .currentStationName(v.getCurrentStationId() != null ? stationNames.get(v.getCurrentStationId()) : "Đang lưu thông")
+                .currentStationName(v.getCurrentStationId() != null ? stationNames.get(v.getCurrentStationId()) : null)
                 .latitude(v.getLatitude())
                 .longitude(v.getLongitude())
                 .batteryLevel(v.getBatteryLevel())
@@ -596,7 +639,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         LocalDateTime effectiveEnd = s.getEndedAt() != null ? s.getEndedAt() : LocalDateTime.now();
         long durationMinutes = Math.max(1, Duration.between(s.getStartedAt(), effectiveEnd).toMinutes());
         BigDecimal estimated = s.getTotalFee() != null ? s.getTotalFee()
-                : calculateRideFee(v, s.getStartedAt(), effectiveEnd, s.getDistanceKm());
+                : calculateRideFee(s, effectiveEnd);
 
         BigDecimal paidAmount = paymentCustomRepository.sumSuccessfulAmountBySessionId(s.getId());
         if (s.getBooking() != null) {
@@ -643,6 +686,7 @@ public class SharedMobilityServiceImpl implements SharedMobilityService {
         payload.put("batteryLevel", v.getBatteryLevel());
         payload.put("lockStatus", v.getLockStatus());
         payload.put("fleetStatus", v.getFleetStatus());
+        payload.put("currentStationId", v.getCurrentStationId());
         payload.put("sessionId", session != null ? session.getId() : null);
         payload.put("timestamp", LocalDateTime.now().toString());
         sseEmitterManager.broadcastFleetEvent(payload);

@@ -25,6 +25,10 @@ public interface RideSessionRepository extends JpaRepository<RideSession, Long> 
     @Query("select ride.vehicle.id from RideSession ride where ride.id = :id")
     Optional<Long> findVehicleId(@Param("id") Long id);
 
+    boolean existsByVehicle_IdAndEndedAtIsNull(Long vehicleId);
+
+    boolean existsByUser_IdAndEndedAtIsNull(Long userId);
+
     /**
      * Check if any ride session with the given status exists for vehicles of a specific vehicle type.
      * Uses Spring Data JPA derived query through nested property: vehicle -> vehicleType -> id.

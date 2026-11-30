@@ -9,18 +9,15 @@ import lombok.RequiredArgsConstructor;
 import org.modelmapper.ModelMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.ut.its.constant.StationDockStatus;
 import vn.edu.ut.its.constant.RideSessionStatus;
 import vn.edu.ut.its.dto.response.RideSessionListResponseDTO;
 import vn.edu.ut.its.dto.response.RideSessionDetailDTO;
 import vn.edu.ut.its.entity.RideSession;
 import vn.edu.ut.its.exception.BusinessRuleViolationException;
+import vn.edu.ut.its.exception.ConflictException;
 import vn.edu.ut.its.exception.ResourceNotFoundException;
-import vn.edu.ut.its.repository.FeedbackRepository;
 import vn.edu.ut.its.repository.RideSessionRepository;
-import vn.edu.ut.its.repository.PaymentRepository;
 import vn.edu.ut.its.service.RideSessionService;
-import vn.edu.ut.its.service.DockAvailabilityService;
 
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
@@ -42,9 +39,6 @@ public class RideSessionServiceImpl implements RideSessionService {
     private final EntityManager entityManager;
     private final ModelMapper modelMapper;
     private final RideSessionRepository rideSessionRepository;
-    private final DockAvailabilityService dockAvailabilityService;
-    private final FeedbackRepository feedbackRepository;
-    private final PaymentRepository paymentRepository;
 
     /**
      * Tra cứu danh sách chuyến đi với bộ lọc động (Dynamic Query) dùng Criteria API.
@@ -165,32 +159,22 @@ public class RideSessionServiceImpl implements RideSessionService {
 
     @Override
     public RideSessionDetailDTO updateSessionStatus(Long id, String status) {
-        RideSession session = rideSessionRepository.findById(id)
+        RideSession session = rideSessionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến đi với ID: " + id));
 
         if (status == null || status.isBlank()) {
             throw new BusinessRuleViolationException("Trạng thái chuyến đi không được để trống.");
         }
 
-        RideSessionStatus newStatus;
-        try {
-            newStatus = RideSessionStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
+        RideSessionDetailDTO detail = toDetail(session);
+        String requestedStatus = status.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("IN_PROGRESS", "AWAITING_PAYMENT", "COMPLETED").contains(requestedStatus)) {
             throw new BusinessRuleViolationException("Trạng thái '" + status + "' không hợp lệ.");
         }
-
-        session.setStatus(newStatus);
-        if (newStatus == RideSessionStatus.COMPLETED) {
-            if (session.getEndedAt() == null) {
-                session.setEndedAt(LocalDateTime.now());
-            }
-            if (session.getStationDock() != null) {
-                dockAvailabilityService.updateDockStatus(session.getStationDock().getId(), StationDockStatus.AVAILABLE);
-            }
+        if (!requestedStatus.equals(detail.getStatus())) {
+            throw new ConflictException("Trạng thái chuyến đi thay đổi qua luồng trả xe và thanh toán.");
         }
-
-        RideSession saved = rideSessionRepository.save(session);
-        return toDetail(saved);
+        return detail;
     }
 
     private RideSessionDetailDTO toDetail(RideSession session) {
@@ -215,19 +199,8 @@ public class RideSessionServiceImpl implements RideSessionService {
 
     @Override
     public void deleteSession(Long id) {
-        RideSession session = rideSessionRepository.findById(id)
+        rideSessionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chuyến đi với ID: " + id));
-
-        if (session.getStationDock() != null && session.getStationDock().getStatus() == StationDockStatus.OCCUPIED) {
-            dockAvailabilityService.updateDockStatus(session.getStationDock().getId(), StationDockStatus.AVAILABLE);
-        }
-        if (session.getFeedbacks() != null && !session.getFeedbacks().isEmpty()) {
-            feedbackRepository.deleteAll(session.getFeedbacks());
-        }
-        if (session.getPayments() != null && !session.getPayments().isEmpty()) {
-            paymentRepository.deleteAll(session.getPayments());
-        }
-        session.setBooking(null);
-        rideSessionRepository.delete(session);
+        throw new ConflictException("Lịch sử chuyến đi cần được lưu để đối chiếu cước và thanh toán.");
     }
 }
