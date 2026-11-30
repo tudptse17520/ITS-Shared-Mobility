@@ -1,6 +1,13 @@
 # Phạm vi nghiệp vụ ITS-Shared-Mobility
 
-Hệ thống cho thuê phương tiện chia sẻ tại các trạm xe công cộng. Khách thuê dùng ứng dụng Android để tìm xe, đặt giữ, quét QR mở khóa, trả xe và thanh toán. Quản trị viên dùng web để quản lý đội xe, trạm, tài khoản, bảng giá, phản ánh và xem báo cáo.
+Hệ thống mô phỏng dịch vụ cho thuê phương tiện chia sẻ có điểm tham chiếu tại các trạm xe công cộng. Khách thuê dùng ứng dụng Android để tìm xe, đặt giữ, quét QR mở khóa, trả xe và thanh toán. Quản trị viên dùng web để quản lý đội xe, trạm, tài khoản, bảng giá, phản ánh và xem báo cáo.
+
+## Vòng đời điển hình
+
+1. Xe đóng khóa và đủ pin ở trạng thái `AVAILABLE`. Đặt giữ tạo booking `CONFIRMED` và chuyển xe sang `RESERVED`. Lượt giữ hết hạn được giải phóng. Xe `RESERVED` thiếu booking hợp lệ bị chặn mở khóa cho đến khi được giải phóng.
+2. Bắt đầu chuyến ghi bộ đơn giá hiện hành, chuyển xe sang `IN_USE` và tiêu thụ lượt giữ của chủ sở hữu nếu có. Lệnh quản trị không được can thiệp vào xe đang chạy. Xe `RESERVED` chỉ nhận lệnh bảo toàn lượt giữ như khóa hoặc cập nhật pin.
+3. Trả xe theo tọa độ mà backend ghi nhận. Trạm được chỉ định phải hoạt động và nằm trong 300 m. Khi để hệ thống tự chọn, xe được gán cho trạm hoạt động gần nhất trong 300 m hoặc được ghi nhận ở ngoài trạm. Quản lý dock và báo cáo sức chứa là nghiệp vụ riêng.
+4. API trả `AWAITING_PAYMENT` khi chuyến đã kết thúc và còn nợ. Tiền mặt có thể gửi `Idempotency-Key` để nhận lại cùng giao dịch. VNPay Sandbox yêu cầu IPN hợp lệ hoặc đối chiếu có thẩm quyền. Các cước cũ đã chốt được giữ khi nâng cấp cơ sở dữ liệu.
 
 ## Mô hình dữ liệu
 
@@ -9,8 +16,8 @@ Hệ thống cho thuê phương tiện chia sẻ tại các trạm xe công cộ
 | `Station`, `StationZone`, `StationDock` | Trạm xe, khu trong trạm và vị trí để xe. |
 | `Vehicle`, `VehicleType` | Xe và loại xe trong đội xe chia sẻ. |
 | `Booking` | Lượt đặt giữ xe, có thể được sử dụng khi bắt đầu chuyến đi. |
-| `RideSession` | Chuyến đi với mã chuyến, giờ bắt đầu và kết thúc, quãng đường và tổng cước. |
-| `Payment`, `PricingPolicy` | Giao dịch, tiền cọc và chính sách tính cước. |
+| `RideSession` | Chuyến đi với mã chuyến, giờ bắt đầu và kết thúc, quãng đường, đơn giá đã lưu và tổng cước. |
+| `Payment`, `PricingPolicy` | Giao dịch, tiền cọc, khóa yêu cầu tiền mặt và chính sách tính cước. |
 | `VehicleTelemetryLog` | Lịch sử GPS, mức pin và trạng thái khóa từ mô phỏng IoT. |
 
 ## Ba phân hệ

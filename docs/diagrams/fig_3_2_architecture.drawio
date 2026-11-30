@@ -35,16 +35,16 @@
         <mxCell id="be_sec" value="&lt;b&gt;Xác thực và tài liệu API&lt;/b&gt;&lt;br&gt;Spring Security và JWT&lt;br&gt;BCrypt&lt;br&gt;Swagger UI / OpenAPI" style="rounded=0;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="tier_backend">
           <mxGeometry x="18" y="40" width="236" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="be_core" value="&lt;b&gt;Điều phối thuê xe&lt;/b&gt;&lt;br&gt;Tìm xe theo Haversine&lt;br&gt;Giữ xe bằng khóa ghi&lt;br&gt;Chuyến đi và tính cước" style="rounded=0;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="tier_backend">
+        <mxCell id="be_core" value="&lt;b&gt;Điều phối thuê xe&lt;/b&gt;&lt;br&gt;Tìm xe theo Haversine&lt;br&gt;Giữ xe bằng khóa ghi&lt;br&gt;Lưu đơn giá khi mở xe" style="rounded=0;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="tier_backend">
           <mxGeometry x="274" y="40" width="236" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="be_iot" value="&lt;b&gt;Mô phỏng IoT và SSE&lt;/b&gt;&lt;br&gt;Tọa độ GPS, pin và khóa&lt;br&gt;Điều khiển xe từ xa&lt;br&gt;Cập nhật xe và dock tại trạm" style="rounded=0;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="tier_backend">
+        <mxCell id="be_iot" value="&lt;b&gt;Mô phỏng IoT và SSE&lt;/b&gt;&lt;br&gt;Tọa độ GPS, pin và khóa&lt;br&gt;Điều khiển xe theo trạng thái&lt;br&gt;Cập nhật đội xe sau commit" style="rounded=0;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="tier_backend">
           <mxGeometry x="530" y="40" width="236" height="94" as="geometry" />
         </mxCell>
         <mxCell id="be_pay" value="&lt;b&gt;Thanh toán và quản trị&lt;/b&gt;&lt;br&gt;VNPay HMAC-SHA512&lt;br&gt;Trạm, phương tiện và tài khoản&lt;br&gt;Phản ánh và báo cáo" style="rounded=0;whiteSpace=wrap;html=1;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="tier_backend">
           <mxGeometry x="786" y="40" width="236" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="tier_db" value="&lt;b&gt;CƠ SỞ DỮ LIỆU&lt;/b&gt;&lt;br&gt;Microsoft SQL Server&lt;br&gt;Spring Data JPA / Hibernate&lt;br&gt;Khóa ghi khi đặt giữ xe" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">
+        <mxCell id="tier_db" value="&lt;b&gt;CƠ SỞ DỮ LIỆU&lt;/b&gt;&lt;br&gt;SQL Server / PostgreSQL&lt;br&gt;Spring Data JPA / Hibernate&lt;br&gt;Flyway V1–V3" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fontSize=11;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">
           <mxGeometry x="90" y="468" width="340" height="138" as="geometry" />
         </mxCell>
         <mxCell id="tier_ext" value="DỊCH VỤ TÍCH HỢP" style="swimlane;whiteSpace=wrap;html=1;startSize=28;fontStyle=1;fontSize=12;dashed=1;fillColor=#ffffff;strokeColor=#000000;" vertex="1" parent="1">

@@ -80,10 +80,19 @@ Workflow [GitHub Actions](.github/workflows/ci.yml) kiểm tra các thành phầ
 - Backend chạy `./mvnw verify` và khởi động JAR để kiểm tra Flyway trên SQL Server 2022 và PostgreSQL 17/18, dùng DB riêng cho từng job.
 - Android chạy unit test và xuất APK debug cùng APK release chưa ký.
 
+Các ca HTTP chạy trên máy chủ Spring Boot thật và kiểm tra nhiều tài khoản tranh cùng một xe, đặt giữ đồng thời với mở xe, giới hạn lệnh quản trị và gửi lặp thanh toán tiền mặt. Khi chạy thử với PostgreSQL 18 trên Windows, dùng `-Duser.timezone=Asia/Ho_Chi_Minh` nếu JVM của bộ kiểm thử gửi múi giờ `Asia/Saigon`.
+
 Xem [hướng dẫn bàn giao kỹ thuật](RELEASE.md) để chuẩn bị bản ký, thử migration trên bản sao và triển khai đồng bộ.
+
+## Quy tắc thuê và trả xe
+
+- Mở xe dùng QR hoặc mã phương tiện. Một tài khoản chỉ giữ một xe hoặc chạy một chuyến tại một thời điểm. Lượt giữ hết hạn được giải phóng theo ngưỡng pin hiện hành.
+- Trả xe lấy tọa độ gần nhất do backend ghi nhận. Hệ thống liên kết trạm hoạt động gần nhất trong 300 m. Điểm trả ngoài phạm vi đó vẫn hợp lệ trong demo và mang trạng thái ngoài trạm. Lượt thuê chính không cấp dock.
+- Ba đơn giá của chuyến được lưu khi mở xe và dùng để tính cước khi trả. Chuyến chờ thanh toán xuất hiện trong lịch sử dù xe đã sẵn sàng cho lượt thuê khác. Quản trị viên ghi nhận khoản thu qua API thanh toán.
+- Android khôi phục trạng thái từ API khi kết quả thao tác chưa rõ do mất kết nối. Web dùng SSE có Bearer JWT và thăm dò trong khi kết nối lại.
 
 ## Tài liệu dự án
 
 - [Phạm vi nghiệp vụ](docs/PHAM_VI_NGHIEP_VU_ITS.md) và [báo cáo thực nghiệm](docs/BAO_CAO_THUC_NGHIEM_ITS.md).
 - Sơ đồ [ca sử dụng](docs/diagrams/fig_3_1_usecase.png), [kiến trúc](docs/diagrams/fig_3_2_architecture.png), [thực thể và liên kết](docs/diagrams/fig_3_3_erd.png) và [trình tự chuyến đi](docs/diagrams/fig_4_11_ride_sequence.png). Mỗi sơ đồ có tệp `.drawio` cùng tên để chỉnh sửa.
-- [Video demo ứng dụng Android](docs/recordings/mobile_its_test.mp4).
+- [Video Android của phiên bản trước](docs/recordings/mobile_its_test.mp4).
