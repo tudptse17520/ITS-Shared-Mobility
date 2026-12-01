@@ -12,6 +12,11 @@
 
 Lần truy cập đầu có thể chậm khi Render khởi động lại từ trạng thái ngủ. VNPay Sandbox đang tạm dừng trong bản demo.
 
+## Video demo
+
+- [Android – Demo luồng sử dụng ứng dụng](docs/recordings/mobile_its_demo.mp4)
+- [Web – Demo ứng dụng web](docs/recordings/web_its_test.mp4)
+
 ## Kiến trúc
 
 | Thành phần | Công nghệ và vai trò |
@@ -78,4 +83,4 @@ Bản debug và bản release dùng cùng Application ID và chữ ký khác nha
 
 - [Báo cáo học thuật bản cuối (Word)](BaoCao_ITS_Final.docx) · [Báo cáo thực nghiệm](docs/BAO_CAO_THUC_NGHIEM_ITS.md)
 - [Phạm vi nghiệp vụ](docs/PHAM_VI_NGHIEP_VU_ITS.md), gồm vòng đời đặt giữ, trả xe theo mốc 300 m và xử lý cước còn nợ.
-- Sơ đồ [ca sử dụng](docs/diagrams/fig_3_1_usecase.png), [mô hình dữ liệu](docs/diagrams/fig_3_3_erd.png), [trình tự chuyến đi](docs/diagrams/fig_4_11_ride_sequence.png) và [video Android phiên bản trước](docs/recordings/mobile_its_test.mp4).
+- Sơ đồ [ca sử dụng](docs/diagrams/fig_3_1_usecase.png), [mô hình dữ liệu](docs/diagrams/fig_3_3_erd.png), [trình tự chuyến đi](docs/diagrams/fig_4_11_ride_sequence.png).
